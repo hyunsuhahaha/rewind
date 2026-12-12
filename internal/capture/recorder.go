@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -163,6 +164,7 @@ type Recorder struct {
 	dumpWG      sync.WaitGroup
 
 	kfStore    *snapshot.Store
+	det        *snapshot.Detector // state rules on periodic keyframes
 	kfCol      snapshot.Collector
 	kfIter     *snapshot.Iter
 	kfMethod   string
@@ -253,6 +255,7 @@ func (r *Recorder) initKeyframes() {
 	// keep keyframes as long as events (plus one interval for the reconstruction base)
 	age := uint64(r.cfg.Rolling.Retention) + uint64(max(kc.EveryNormal, 1))*uint64(time.Second)
 	r.kfStore = snapshot.NewStore(age, kc.MaxBytes)
+	r.det = snapshot.NewDetector()
 	r.kfStore.Delta = kc.MemDelta
 	r.smp.ProcSource = func(buf []sysinfo.ProcCPU) []sysinfo.ProcCPU {
 		if r.kfLast == nil {
@@ -433,6 +436,10 @@ func (r *Recorder) onTick(n int) {
 		// the sampler's per-process CPU table comes from keyframes: scan only on keyframe ticks
 		scan = r.kfLast != nil
 	}
+	var fires []snapshot.StateFire
+	if r.kfLast != nil && r.det != nil {
+		fires = r.det.Observe(r.kfLast, r.stateRules())
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	mode, _ := r.modeConfig()
@@ -446,6 +453,9 @@ func (r *Recorder) onTick(n int) {
 	if r.cfg.ContinuousDump == "" && !r.cfg.DisableTriggers {
 		for _, t := range r.trg.Evaluate(s) {
 			r.handleTriggerLocked(t)
+		}
+		for _, f := range fires {
+			r.handleTriggerLocked(stateTrigger(f, r.trg.Policy().Version()))
 		}
 	}
 	switch r.state {
@@ -889,4 +899,34 @@ func (r *Recorder) Status() Status {
 		s.TriggerCounts[k] = v
 	}
 	return s
+}
+
+// stateRules converts the enabled state rules of the trigger policy (which
+// the control plane can toggle and re-threshold) into detector rules.
+func (r *Recorder) stateRules() []snapshot.StateRule {
+	var out []snapshot.StateRule
+	for _, t := range r.trg.Policy().Rules {
+		if !t.Enabled || !t.IsState() {
+			continue
+		}
+		ind := strings.TrimPrefix(t.Signal, "state:")
+		rising := strings.HasSuffix(ind, ":rising")
+		ind = strings.TrimSuffix(ind, ":rising")
+		out = append(out, snapshot.StateRule{Name: t.Name, Indicator: ind, Min: t.Threshold, Consecutive: t.Consecutive, Rising: rising})
+	}
+	return out
+}
+
+func stateTrigger(f snapshot.StateFire, policy string) trigger.Trigger {
+	t := trigger.Trigger{ID: trigger.NewID(), TsMonoNs: f.TsMonoNs, TsWall: time.Now().UTC().Format(time.RFC3339Nano),
+		Type: f.Rule, Signal: "state:" + f.Indicator, Observed: f.Value, Threshold: f.Threshold, AbsThreshold: f.Threshold,
+		Baseline: f.Baseline, Unit: f.Unit, Consecutive: f.Streak, PolicyVersion: policy}
+	if len(f.Top) > 0 {
+		var p []string
+		for _, c := range f.Top {
+			p = append(p, fmt.Sprintf("%s (%g)", c.Name, c.Value))
+		}
+		t.Note = "largest: " + strings.Join(p, ", ")
+	}
+	return t
 }

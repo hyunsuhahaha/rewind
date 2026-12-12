@@ -41,6 +41,12 @@ struct task_rec {
 	char comm[16];
 	__u32 ns_tid;     /* ids in the task's innermost pid namespace (what its /proc shows) */
 	__u32 ns_tgid;
+	/* leader only: file descriptors. next_fd is the lowest fd that may be
+	 * free - allocation starts there, so next_fd >= RLIMIT_NOFILE is exactly
+	 * the EMFILE condition, without walking the open_fds bitmap. */
+	__u32 next_fd;
+	__u32 max_fds;    /* allocated fd table size */
+	__u64 nofile_cur; /* RLIMIT_NOFILE soft limit */
 };
 
 struct tcp_rec {
@@ -126,6 +132,12 @@ int snap_task(struct bpf_iter__task *ctx)
 			__s64 tot = (f > 0 ? f : 0) + (a > 0 ? a : 0) + (s > 0 ? s : 0);
 			r->rss_pages = tot;
 		}
+		struct files_struct *files = t->files;
+		if (files) {
+			r->next_fd = BPF_CORE_READ(files, next_fd);
+			r->max_fds = BPF_CORE_READ(files, fdt, max_fds);
+		}
+		r->nofile_cur = BPF_CORE_READ(t, signal, rlim[7].rlim_cur); /* RLIMIT_NOFILE */
 	}
 	bpf_seq_write(seq, r, sizeof(*r));
 	return 0;

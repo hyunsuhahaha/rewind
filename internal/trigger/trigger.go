@@ -8,6 +8,7 @@
 package trigger
 
 import (
+	"strings"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -59,8 +60,35 @@ func DefaultPolicy() Policy {
 		b(Rule{Name: "sched_latency", Signal: "sched_p99_le_us", Threshold: 65536, Unit: "us", Consecutive: 4, ClearRatio: 0.5, MinCount: 200}),
 		b(Rule{Name: "block_latency", Signal: "block_p99_le_us", Threshold: 65536, Unit: "us", Consecutive: 3, ClearRatio: 0.5, MinCount: 20}),
 		b(Rule{Name: "tcp_retransmit", Signal: "tcp_retransmit_per_s", Threshold: 20, Unit: "events/s", Consecutive: 3, ClearRatio: 0.3}),
+		// State rules: evaluated on each periodic keyframe by snapshot.Detector,
+		// not here. Signal "state:<indicator>[:rising]"; Threshold is the
+		// absolute floor (0 = the indicator's own); Consecutive counts keyframes.
+		// Faults that never move the per-second signals (experiment M).
+		st(Rule{Name: "state_oom_kill", Signal: "state:memory.oom_kill", Threshold: 1, Unit: "kills", Consecutive: 1}),
+		st(Rule{Name: "state_kernel_error", Signal: "state:kmsg.kernel_warnings", Threshold: 1, Unit: "records", Consecutive: 1}),
+		st(Rule{Name: "state_memory_pressure", Signal: "state:cgroup.max_memory_pressure_pct", Threshold: 10, Unit: "% stalled", Consecutive: 2}),
+		st(Rule{Name: "state_pids_limit", Signal: "state:cgroup.max_pids_pct", Threshold: 90, Unit: "% of pids.max", Consecutive: 2}),
+		st(Rule{Name: "state_fd_limit", Signal: "state:process.max_fd_pct", Threshold: 90, Unit: "% of RLIMIT_NOFILE", Consecutive: 2}),
+		st(Rule{Name: "state_close_wait", Signal: "state:socket.close_wait:rising", Threshold: 20, Unit: "sockets", Consecutive: 3}),
+		st(Rule{Name: "state_syn_sent", Signal: "state:socket.syn_sent", Threshold: 20, Unit: "sockets", Consecutive: 2}),
+		st(Rule{Name: "state_listen_overflow", Signal: "state:netstat.listen_overflows", Threshold: 10, Unit: "drops/keyframe", Consecutive: 1}),
+		st(Rule{Name: "state_slab_growth", Signal: "state:memory.slab_growth_mb", Threshold: 128, Unit: "MB", Consecutive: 2}),
+		st(Rule{Name: "state_fs_full", Signal: "state:fs.max_used_pct", Threshold: 95, Unit: "% used", Consecutive: 2}),
+		st(Rule{Name: "state_fs_inodes", Signal: "state:fs.max_inodes_used_pct", Threshold: 95, Unit: "% inodes", Consecutive: 2}),
+		// from the failure catalog (docs/failure-catalog.md), before experiment N2
+		st(Rule{Name: "state_time_wait", Signal: "state:socket.time_wait:rising", Threshold: 10000, Unit: "sockets", Consecutive: 2}),
+		st(Rule{Name: "state_fs_read_only", Signal: "state:fs.read_only_count", Threshold: 1, Unit: "filesystems", Consecutive: 1}),
+		// throttling that is normal for a workload is absorbed by the baseline
+		// (factor 2 + 10 points); a sudden majority of throttled periods fires
+		st(Rule{Name: "state_cpu_throttling", Signal: "state:cgroup.max_throttled_pct", Threshold: 50, Unit: "% of periods", Consecutive: 3}),
+		st(Rule{Name: "state_blocked_threads", Signal: "state:process.d_state_threads:rising", Threshold: 8, Unit: "threads", Consecutive: 3}),
 	}}
 }
+
+func st(r Rule) Rule { r.Enabled = true; return r }
+
+// IsState: rule evaluated by the keyframe detector instead of Evaluate.
+func (r Rule) IsState() bool { return strings.HasPrefix(r.Signal, "state:") }
 
 // Version is a short content hash so bundles record exactly which policy fired.
 func (p Policy) Version() string {
@@ -205,7 +233,7 @@ func NewID() string {
 func (e *Engine) Evaluate(s sampler.Sample) []Trigger {
 	var out []Trigger
 	for i, r := range e.policy.Rules {
-		if !r.Enabled {
+		if !r.Enabled || r.IsState() {
 			continue
 		}
 		st := &e.state[i]

@@ -1,0 +1,901 @@
+{
+  "incident_id": "cd913216-ebad-4570-a804-2245f1fe082f",
+  "engine_version": "rewind-rules/v2",
+  "generated_at": "2026-12-12T18:16:52.705196852Z",
+  "data_origin": "live-kernel",
+  "verdict": "candidate_identified",
+  "summary": "Most supported candidate: Connection leak (CLOSE_WAIT accumulation) (supported, score 5). This is a ranked hypothesis based on correlated evidence, not a confirmed root cause.",
+  "candidates": [
+    {
+      "id": "socket_leak",
+      "title": "Connection leak (CLOSE_WAIT accumulation)",
+      "category": "network",
+      "verdict": "supported",
+      "score": 5,
+      "supporting": [
+        {
+          "kind": "fact",
+          "text": "socket.close_wait = 300 sockets (baseline 0); largest: local port 44131: 300; trend rising",
+          "ref": "state-summary.json changes"
+        },
+        {
+          "kind": "inference",
+          "text": "CLOSE_WAIT means the peer closed and the local application never called close(): an application-side leak, not a network problem",
+          "ref": "state-summary.json changes"
+        },
+        {
+          "kind": "inference",
+          "text": "the count kept rising over the fault window: sockets accumulate (leak), they are not a one-off burst",
+          "ref": "state-summary.json changes"
+        },
+        {
+          "kind": "inference",
+          "text": "local port 44131 holds 300 of 300 CLOSE_WAIT sockets: one service is not closing",
+          "ref": "state-summary.json changes"
+        }
+      ],
+      "contradicting": [],
+      "entities": [
+        {
+          "kind": "socket_group",
+          "key": "local port 44131",
+          "label": "local port 44131",
+          "values": {
+            "role": "close_wait",
+            "sockets": 300
+          }
+        }
+      ],
+      "next_steps": [
+        "map the local port to its process (ss -tanp state close-wait) and check the code path that handles peer close / errors",
+        "fd usage of that process will grow with the leak until EMFILE"
+      ]
+    },
+    {
+      "id": "cpu_contention",
+      "title": "CPU contention (run-queue saturation)",
+      "category": "cpu",
+      "verdict": "not_supported",
+      "score": 0,
+      "supporting": [],
+      "contradicting": [
+        {
+          "kind": "fact",
+          "text": "neither CPU PSI nor runnable tasks per CPU rose materially (psi_cpu_some: baseline median 0.47 % -\u003e incident median 0.44 (peak 2.75); runnable_per_cpu: baseline median 0.00 tasks -\u003e incident median 0.08 (peak 0.25))",
+          "ref": "metrics.json"
+        },
+        {
+          "kind": "fact",
+          "text": "run-queue latency p99 did not rise materially (sched_delay_p99_le: baseline median 32.00 us -\u003e incident median 32.00 (peak 512.00))",
+          "ref": "metrics.json"
+        }
+      ],
+      "entities": [
+        {
+          "kind": "process",
+          "key": "pid:550",
+          "label": "dockerd",
+          "values": {
+            "events": 41,
+            "max_delay_ms": 5.84,
+            "role": "delayed_task"
+          }
+        },
+        {
+          "kind": "process",
+          "key": "pid:437",
+          "label": "containerd",
+          "values": {
+            "events": 31,
+            "max_delay_ms": 5.25,
+            "role": "delayed_task"
+          }
+        },
+        {
+          "kind": "process",
+          "key": "pid:18401",
+          "label": "argocd-applicat",
+          "values": {
+            "events": 5,
+            "max_delay_ms": 5.05,
+            "role": "delayed_task"
+          }
+        },
+        {
+          "kind": "process",
+          "key": "pid:420344",
+          "label": "kworker/10:1",
+          "values": {
+            "events": 1,
+            "max_delay_ms": 4.01,
+            "role": "delayed_task"
+          }
+        },
+        {
+          "kind": "process",
+          "key": "pid:37",
+          "label": "ksoftirqd/8",
+          "values": {
+            "events": 1,
+            "max_delay_ms": 3.42,
+            "role": "delayed_task"
+          }
+        }
+      ],
+      "next_steps": [
+        "check cgroup cpu.stat (nr_throttled, throttled_usec) of the delayed tasks' cgroups to separate CFS throttling from contention",
+        "compare per-CPU distribution: delay concentrated on few CPUs suggests affinity/IRQ imbalance",
+        "if a new CPU consumer appeared, check its deployment/cron history around the trigger time"
+      ]
+    },
+    {
+      "id": "disk_saturation",
+      "title": "Block device saturation / slow I/O",
+      "category": "disk",
+      "verdict": "not_supported",
+      "score": 0,
+      "supporting": [],
+      "contradicting": [
+        {
+          "kind": "fact",
+          "text": "I/O PSI did not rise materially (psi_io_some: baseline median 0.00 % -\u003e incident median 0.00 (peak 0.30))",
+          "ref": "metrics.json"
+        },
+        {
+          "kind": "fact",
+          "text": "device queue depth did not rise materially (disk_queue_depth: baseline median 0.00 requests -\u003e incident median 0.01 (peak 0.46))",
+          "ref": "metrics.json disk_queue_depth"
+        },
+        {
+          "kind": "fact",
+          "text": "block request latency p99 did not rise materially (block_latency_p99_le: baseline median 16384.00 us -\u003e incident median 16384.00 (peak 16384.00))",
+          "ref": "metrics.json"
+        }
+      ],
+      "entities": null,
+      "next_steps": [
+        "inspect per-cgroup io.stat / io.pressure to attribute I/O to workloads (block-layer PIDs are not reliable owners)",
+        "check device queue depth and scheduler (/sys/block/\u003cdev\u003e/queue) and dirty page writeback settings"
+      ]
+    },
+    {
+      "id": "tcp_loss",
+      "title": "TCP packet loss / retransmissions on specific paths",
+      "category": "network",
+      "verdict": "not_supported",
+      "score": 0,
+      "supporting": [],
+      "contradicting": [
+        {
+          "kind": "fact",
+          "text": "TCP retransmissions did not rise materially (tcp_retransmits: baseline median 0.00 per_s -\u003e incident median 0.00 (peak 0.00))",
+          "ref": "metrics.json"
+        }
+      ],
+      "entities": null,
+      "next_steps": [
+        "check qdisc and NIC drop counters (tc -s qdisc, ip -s link, ethtool -S) on the egress interface",
+        "correlate with the remote side or a packet capture filtered to the affected 4-tuples (headers only)"
+      ]
+    },
+    {
+      "id": "cgroup_cpu_throttling",
+      "title": "CPU limit throttling (cgroup cpu.max)",
+      "category": "cpu",
+      "verdict": "not_supported",
+      "score": 0,
+      "supporting": [],
+      "contradicting": [
+        {
+          "kind": "fact",
+          "text": "cgroup.max_throttled_pct = 0 % of periods (baseline 0)",
+          "ref": "state-summary.json changes"
+        }
+      ],
+      "entities": null,
+      "next_steps": [
+        "compare the throttled cgroup's cpu.max with its usage; raise the quota or remove the limit if latency matters more than isolation",
+        "check whether a burst (GC, startup, batch) exceeds the quota period (cpu.max period, default 100 ms)"
+      ]
+    },
+    {
+      "id": "memory_oom",
+      "title": "Out-of-memory kill",
+      "category": "memory",
+      "verdict": "not_supported",
+      "score": 0,
+      "supporting": [],
+      "contradicting": [],
+      "entities": null,
+      "next_steps": [
+        "compare the victim's memory.max with its working set (memory.stat anon/file); a leak shows steady growth before the kill",
+        "check whether the OOM was cgroup-local (memory.events) or global (dmesg 'Out of memory' without 'Memory cgroup')"
+      ]
+    },
+    {
+      "id": "memory_pressure",
+      "title": "Memory pressure (reclaim stalls)",
+      "category": "memory",
+      "verdict": "not_supported",
+      "score": 0,
+      "supporting": [],
+      "contradicting": [],
+      "entities": null,
+      "next_steps": [
+        "look at memory.stat of the stalled cgroup (anon vs file, workingset_refault) to tell a growing heap from a too-small page cache",
+        "memory.high throttles allocations without killing: raise it or reduce the working set"
+      ]
+    },
+    {
+      "id": "pid_exhaustion",
+      "title": "Process/thread limit reached (pids.max)",
+      "category": "process",
+      "verdict": "not_supported",
+      "score": 0,
+      "supporting": [],
+      "contradicting": [],
+      "entities": null,
+      "next_steps": [
+        "find what spawns the processes (parent of the most numerous name); a fork loop or a thread-per-request server under load are typical"
+      ]
+    },
+    {
+      "id": "listen_overflow",
+      "title": "Accept queue overflow (server not accepting fast enough)",
+      "category": "network",
+      "verdict": "not_supported",
+      "score": 0,
+      "supporting": [],
+      "contradicting": [],
+      "entities": null,
+      "next_steps": [
+        "check the server's accept loop (blocked workers, too few threads) and its listen backlog vs net.core.somaxconn"
+      ]
+    },
+    {
+      "id": "kernel_memory_growth",
+      "title": "Kernel memory growth (slab cache)",
+      "category": "memory",
+      "verdict": "not_supported",
+      "score": 0,
+      "supporting": [],
+      "contradicting": [],
+      "entities": null,
+      "next_steps": [
+        "slabtop / /proc/slabinfo over time; for dentry growth, look for path lookups in a loop (negative dentries)"
+      ]
+    }
+  ],
+  "facts": [
+    {
+      "kind": "fact",
+      "text": "trigger \"manual\" fired: operator observed 0.00  \u003e= threshold 0.00 for 0 consecutive windows",
+      "ref": "manifest.json trigger"
+    },
+    {
+      "kind": "fact",
+      "text": "psi_cpu_some: baseline median 0.47 % -\u003e incident median 0.44 (peak 2.75)",
+      "ref": "metrics.json"
+    },
+    {
+      "kind": "fact",
+      "text": "runnable_per_cpu: baseline median 0.00 tasks -\u003e incident median 0.08 (peak 0.25)",
+      "ref": "metrics.json"
+    },
+    {
+      "kind": "fact",
+      "text": "psi_io_some: baseline median 0.00 % -\u003e incident median 0.00 (peak 0.30)",
+      "ref": "metrics.json"
+    },
+    {
+      "kind": "fact",
+      "text": "psi_io_full: baseline median 0.00 % -\u003e incident median 0.00 (peak 0.30)",
+      "ref": "metrics.json"
+    },
+    {
+      "kind": "fact",
+      "text": "psi_mem_some: baseline median 0.00 % -\u003e incident median 0.00 (peak 0.00)",
+      "ref": "metrics.json"
+    },
+    {
+      "kind": "fact",
+      "text": "cpu_util: baseline median 0.04 fraction -\u003e incident median 0.05 (peak 0.15)",
+      "ref": "metrics.json"
+    },
+    {
+      "kind": "fact",
+      "text": "cpu_steal: baseline median 0.00 fraction -\u003e incident median 0.00 (peak 0.00)",
+      "ref": "metrics.json"
+    },
+    {
+      "kind": "fact",
+      "text": "sched_delay_p99_le: baseline median 32.00 us -\u003e incident median 32.00 (peak 512.00)",
+      "ref": "metrics.json"
+    },
+    {
+      "kind": "fact",
+      "text": "block_latency_p99_le: baseline median 16384.00 us -\u003e incident median 16384.00 (peak 16384.00)",
+      "ref": "metrics.json"
+    },
+    {
+      "kind": "fact",
+      "text": "block_requests: baseline median 0.00 per_s -\u003e incident median 4.00 (peak 58.00)",
+      "ref": "metrics.json"
+    },
+    {
+      "kind": "fact",
+      "text": "disk_queue_depth: baseline median 0.00 requests -\u003e incident median 0.01 (peak 0.46)",
+      "ref": "metrics.json"
+    },
+    {
+      "kind": "fact",
+      "text": "disk_util: baseline median 0.00 fraction -\u003e incident median 0.00 (peak 0.02)",
+      "ref": "metrics.json"
+    },
+    {
+      "kind": "fact",
+      "text": "tcp_retransmits: baseline median 0.00 per_s -\u003e incident median 0.00 (peak 0.00)",
+      "ref": "metrics.json"
+    },
+    {
+      "kind": "fact",
+      "text": "tcp_retrans_ratio: baseline median 0.00 fraction -\u003e incident median 0.00 (peak 0.00)",
+      "ref": "metrics.json"
+    },
+    {
+      "kind": "fact",
+      "text": "socket.close_wait = 300 sockets (baseline 0); largest: local port 44131: 300; trend rising",
+      "ref": "state-summary.json changes"
+    }
+  ],
+  "coverage": {
+    "pre_seconds": 42.49,
+    "post_seconds": 6.59,
+    "pre_events": 6070,
+    "post_events": 519,
+    "baseline_samples": 31,
+    "incident_samples": 12,
+    "kernel_lost": 0,
+    "userspace_dropped": 0,
+    "sampled_out_or_filtered": 382351,
+    "notes": [
+      "Normal Mode records only events above thresholds (plus samples); absence of an event below threshold is NOT evidence of absence. Per-second histograms include all measurements."
+    ]
+  },
+  "limitations": [
+    "Run-queue latency covers wakeup-\u003erun and preempt-\u003erun waits; it does not include time blocked on locks or I/O.",
+    "Block latency is request issue-\u003ecompletion at the block layer, not end-to-end application I/O wait. Merged requests are measured once; partial completions end the measurement at the first completion.",
+    "Block-layer PIDs reflect the context at rq_insert/rq_issue and may be kworkers/flushers, not the originating process.",
+    "TCP retransmit events fire in timer/softirq context; the recorded pid/comm is the interrupted task, NOT the socket owner.",
+    "A TCP retransmit does not identify where packets were lost (local qdisc/NIC, network, or remote host) nor imply a firewall issue.",
+    "Pre-incident events exist only for what Normal Mode recorded (thresholded + sampled); per-second histograms cover everything else at reduced resolution.",
+    "Percentiles from kernel histograms are log2 bucket upper bounds.",
+    "Timestamps are CLOCK_MONOTONIC; wall-clock rendering uses periodic clock pairs and may shift if the wall clock was stepped."
+  ],
+  "additional_diagnostics": [
+    "per-cgroup cpu.stat / io.stat / memory.pressure for the entities listed above",
+    "application-level latency and error logs for the same wall-clock window"
+  ],
+  "details": {
+    "cpu": {
+      "delayed_tasks": [
+        {
+          "pid": 550,
+          "task_start_ns": 4442685423,
+          "comm": "dockerd",
+          "events": 41,
+          "max_delay_ms": 5.84,
+          "mean_delay_ms": 0.28,
+          "preempt_events": 0
+        },
+        {
+          "pid": 437,
+          "task_start_ns": 3124625104,
+          "comm": "containerd",
+          "events": 31,
+          "max_delay_ms": 5.25,
+          "mean_delay_ms": 0.34,
+          "preempt_events": 0
+        },
+        {
+          "pid": 18401,
+          "task_start_ns": 1036900365970,
+          "comm": "argocd-applicat",
+          "events": 5,
+          "max_delay_ms": 5.05,
+          "mean_delay_ms": 1.02,
+          "preempt_events": 0
+        },
+        {
+          "pid": 420344,
+          "task_start_ns": 33784240135938,
+          "comm": "kworker/10:1",
+          "events": 1,
+          "max_delay_ms": 4.01,
+          "mean_delay_ms": 4.01,
+          "preempt_events": 0
+        },
+        {
+          "pid": 37,
+          "task_start_ns": 122742821,
+          "comm": "ksoftirqd/8",
+          "events": 1,
+          "max_delay_ms": 3.42,
+          "mean_delay_ms": 3.42,
+          "preempt_events": 0
+        },
+        {
+          "pid": 429763,
+          "task_start_ns": 34618323991081,
+          "comm": "kworker/8:1",
+          "events": 1,
+          "max_delay_ms": 2.61,
+          "mean_delay_ms": 2.61,
+          "preempt_events": 0
+        },
+        {
+          "pid": 16,
+          "task_start_ns": 118742821,
+          "comm": "ksoftirqd/0",
+          "events": 1,
+          "max_delay_ms": 2.06,
+          "mean_delay_ms": 2.06,
+          "preempt_events": 0
+        },
+        {
+          "pid": 12119,
+          "task_start_ns": 869730925404,
+          "comm": "k3s",
+          "events": 58,
+          "max_delay_ms": 0.01,
+          "mean_delay_ms": 0.01,
+          "preempt_events": 0
+        },
+        {
+          "pid": 372,
+          "task_start_ns": 2920531460,
+          "comm": "initd",
+          "events": 24,
+          "max_delay_ms": 0.04,
+          "mean_delay_ms": 0.01,
+          "preempt_events": 0
+        },
+        {
+          "pid": 12161,
+          "task_start_ns": 871395557289,
+          "comm": "containerd",
+          "events": 9,
+          "max_delay_ms": 0.02,
+          "mean_delay_ms": 0.01,
+          "preempt_events": 0
+        },
+        {
+          "pid": 21285,
+          "task_start_ns": 1087077948784,
+          "comm": "prometheus",
+          "events": 8,
+          "max_delay_ms": 0.02,
+          "mean_delay_ms": 0.01,
+          "preempt_events": 0
+        },
+        {
+          "pid": 12587,
+          "task_start_ns": 876119483133,
+          "comm": "k3s",
+          "events": 7,
+          "max_delay_ms": 0.02,
+          "mean_delay_ms": 0.01,
+          "preempt_events": 0
+        },
+        {
+          "pid": 12617,
+          "task_start_ns": 877382263293,
+          "comm": "containerd",
+          "events": 6,
+          "max_delay_ms": 0.02,
+          "mean_delay_ms": 0.01,
+          "preempt_events": 0
+        },
+        {
+          "pid": 2362,
+          "task_start_ns": 8851116296,
+          "comm": "spillway",
+          "events": 5,
+          "max_delay_ms": 0.01,
+          "mean_delay_ms": 0.01,
+          "preempt_events": 0
+        },
+        {
+          "pid": 70696,
+          "task_start_ns": 5909969616854,
+          "comm": "testapp",
+          "events": 4,
+          "max_delay_ms": 0.01,
+          "mean_delay_ms": 0.01,
+          "preempt_events": 0
+        }
+      ],
+      "per_cpu_recorded_events": {
+        "0": 27,
+        "1": 18,
+        "10": 20,
+        "11": 18,
+        "2": 27,
+        "3": 17,
+        "4": 28,
+        "5": 15,
+        "6": 18,
+        "7": 19,
+        "8": 36,
+        "9": 17
+      },
+      "top_cpu_processes": [
+        {
+          "pid": 77431,
+          "comm": "rewind",
+          "mean_cores": 0.02,
+          "windows": 6,
+          "first_seen_wall": "2026-12-12T18:16:40.075434398Z"
+        }
+      ],
+      "top_cpu_by_name": [
+        {
+          "comm": "rewind",
+          "max_procs": 1,
+          "mean_cores": 0.02,
+          "baseline_mean_cores": 0.01,
+          "first_seen_wall": "2026-12-12T18:16:40.075434398Z"
+        }
+      ],
+      "new_cpu_consumers": null,
+      "sched_hist_baseline": [
+        467,
+        10893,
+        92450,
+        127554,
+        25713,
+        8322,
+        1574,
+        188,
+        108,
+        60,
+        59,
+        21,
+        39,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "sched_hist_incident": [
+        98,
+        2914,
+        28515,
+        39961,
+        10695,
+        3321,
+        769,
+        261,
+        203,
+        181,
+        77,
+        19,
+        19,
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "disk": {
+      "devices": [
+        {
+          "dev": "8:96",
+          "events": 9,
+          "p50_ms": 0.7,
+          "p99_ms": 8.89,
+          "max_ms": 8.89,
+          "reads": 0,
+          "writes": 7,
+          "read_bytes": 0,
+          "write_bytes": 73728
+        },
+        {
+          "dev": "8:64",
+          "events": 8,
+          "p50_ms": 1.43,
+          "p99_ms": 8.81,
+          "max_ms": 8.81,
+          "reads": 0,
+          "writes": 5,
+          "read_bytes": 0,
+          "write_bytes": 593920
+        },
+        {
+          "dev": "8:80",
+          "events": 2,
+          "p50_ms": 0.25,
+          "p99_ms": 0.47,
+          "max_ms": 0.47,
+          "reads": 0,
+          "writes": 2,
+          "read_bytes": 0,
+          "write_bytes": 8192
+        }
+      ],
+      "issuers": [
+        {
+          "pid": 401775,
+          "comm": "kworker/u24:7",
+          "issuer_src": "issue",
+          "events": 9,
+          "bytes": 507904
+        },
+        {
+          "pid": 312,
+          "comm": "jbd2/sde-8",
+          "issuer_src": "issue",
+          "events": 1,
+          "bytes": 139264
+        },
+        {
+          "pid": 238893,
+          "comm": "jbd2/sdg-8",
+          "issuer_src": "issue",
+          "events": 1,
+          "bytes": 16384
+        },
+        {
+          "pid": 550,
+          "comm": "dockerd",
+          "issuer_src": "issue",
+          "events": 2,
+          "bytes": 8192
+        },
+        {
+          "pid": 437,
+          "comm": "containerd",
+          "issuer_src": "issue",
+          "events": 1,
+          "bytes": 4096
+        },
+        {
+          "pid": 29,
+          "comm": "kworker/4:0H",
+          "issuer_src": "issue",
+          "events": 3,
+          "bytes": 0
+        },
+        {
+          "pid": 255,
+          "comm": "kworker/3:1H",
+          "issuer_src": "issue",
+          "events": 2,
+          "bytes": 0
+        }
+      ],
+      "block_hist_baseline": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        45,
+        52,
+        106,
+        29,
+        69,
+        4,
+        0,
+        122,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "block_hist_incident": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        4,
+        12,
+        18,
+        22,
+        8,
+        2,
+        0,
+        78,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "network": {
+      "connections": null,
+      "endpoints": null,
+      "state_transitions": {
+        "CLOSE-\u003eLISTEN": 9,
+        "CLOSE-\u003eSYN_SENT": 574,
+        "CLOSE_WAIT-\u003eCLOSE": 32,
+        "CLOSE_WAIT-\u003eLAST_ACK": 383,
+        "CLOSING-\u003eCLOSE": 191,
+        "ESTABLISHED-\u003eCLOSE": 5,
+        "ESTABLISHED-\u003eCLOSE_WAIT": 715,
+        "ESTABLISHED-\u003eFIN_WAIT1": 663,
+        "FIN_WAIT1-\u003eCLOSE": 11,
+        "FIN_WAIT1-\u003eCLOSING": 191,
+        "FIN_WAIT1-\u003eFIN_WAIT2": 461,
+        "FIN_WAIT2-\u003eCLOSE": 461,
+        "LAST_ACK-\u003eCLOSE": 383,
+        "LISTEN-\u003eCLOSE": 7,
+        "LISTEN-\u003eSYN_RECV": 825,
+        "SYN_RECV-\u003eESTABLISHED": 825,
+        "SYN_SENT-\u003eCLOSE": 5,
+        "SYN_SENT-\u003eESTABLISHED": 569
+      }
+    },
+    "signals": [
+      {
+        "name": "psi_cpu_some",
+        "unit": "%",
+        "baseline_median": 0.47,
+        "incident_median": 0.44,
+        "incident_peak": 2.75
+      },
+      {
+        "name": "runnable_per_cpu",
+        "unit": "tasks",
+        "baseline_median": 0,
+        "incident_median": 0.08,
+        "incident_peak": 0.25
+      },
+      {
+        "name": "psi_io_some",
+        "unit": "%",
+        "baseline_median": 0,
+        "incident_median": 0,
+        "incident_peak": 0.3
+      },
+      {
+        "name": "psi_io_full",
+        "unit": "%",
+        "baseline_median": 0,
+        "incident_median": 0,
+        "incident_peak": 0.3
+      },
+      {
+        "name": "psi_mem_some",
+        "unit": "%",
+        "baseline_median": 0,
+        "incident_median": 0,
+        "incident_peak": 0
+      },
+      {
+        "name": "cpu_util",
+        "unit": "fraction",
+        "baseline_median": 0.04,
+        "incident_median": 0.05,
+        "incident_peak": 0.15
+      },
+      {
+        "name": "cpu_steal",
+        "unit": "fraction",
+        "baseline_median": 0,
+        "incident_median": 0,
+        "incident_peak": 0
+      },
+      {
+        "name": "sched_delay_p99_le",
+        "unit": "us",
+        "baseline_median": 32,
+        "incident_median": 32,
+        "incident_peak": 512
+      },
+      {
+        "name": "block_latency_p99_le",
+        "unit": "us",
+        "baseline_median": 16384,
+        "incident_median": 16384,
+        "incident_peak": 16384
+      },
+      {
+        "name": "block_requests",
+        "unit": "per_s",
+        "baseline_median": 0,
+        "incident_median": 4,
+        "incident_peak": 58
+      },
+      {
+        "name": "disk_queue_depth",
+        "unit": "requests",
+        "baseline_median": 0,
+        "incident_median": 0.01,
+        "incident_peak": 0.46
+      },
+      {
+        "name": "disk_util",
+        "unit": "fraction",
+        "baseline_median": 0,
+        "incident_median": 0,
+        "incident_peak": 0.02
+      },
+      {
+        "name": "tcp_retransmits",
+        "unit": "per_s",
+        "baseline_median": 0,
+        "incident_median": 0,
+        "incident_peak": 0
+      },
+      {
+        "name": "tcp_retrans_ratio",
+        "unit": "fraction",
+        "baseline_median": 0,
+        "incident_median": 0,
+        "incident_peak": 0
+      }
+    ]
+  }
+}

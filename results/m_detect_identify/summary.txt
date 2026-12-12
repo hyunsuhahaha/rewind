@@ -1,0 +1,33 @@
+== per scenario (each rep): detection, then identification
+scenario           detected   trigger           latency  top candidate                      expected               rank verdict
+no_fault           MISSED     manual                  -  disk_saturation (not_supported)    (none)                    - -
+no_fault           MISSED     manual                  -  cpu_contention (not_supported)     (none)                    - -
+cpu_saturation     auto       cpu_psi            +4.84s  cpu_contention (supported)         cpu_contention            1 supported
+cpu_saturation     auto       cpu_psi            +4.81s  cpu_contention (supported)         cpu_contention            1 supported
+cgroup_throttle    auto       cpu_psi            +4.91s  cgroup_cpu_throttling (supported)  cgroup_cpu_throttling     1 supported
+cgroup_throttle    auto       cpu_psi            +4.86s  cgroup_cpu_throttling (supported)  cgroup_cpu_throttling     1 supported
+memory_oom         MISSED     manual                  -  memory_oom (supported)             memory_oom                1 supported
+memory_oom         MISSED     manual                  -  memory_oom (supported)             memory_oom                1 supported
+memory_pressure    MISSED     manual                  -  memory_pressure (supported)        memory_pressure           1 supported
+memory_pressure    MISSED     manual                  -  memory_pressure (supported)        memory_pressure           1 supported
+disk_saturation    auto       disk_queue         +3.84s  disk_saturation (weak)             disk_saturation           1 weak
+disk_saturation    auto       disk_queue         +3.86s  disk_saturation (weak)             disk_saturation           1 weak
+tcp_loss           auto       tcp_retransmit     +7.26s  tcp_loss (supported)               tcp_loss                  1 supported
+tcp_loss           auto       tcp_retransmit     +7.34s  tcp_loss (supported)               tcp_loss                  1 supported
+close_wait_leak    MISSED     manual                  -  socket_leak (supported)            socket_leak               1 supported
+close_wait_leak    MISSED     manual                  -  socket_leak (supported)            socket_leak               1 supported
+listen_overflow    auto       tcp_retransmit     +3.85s  tcp_loss (supported)               listen_overflow           2 supported
+listen_overflow    auto       tcp_retransmit     +3.88s  tcp_loss (supported)               listen_overflow           2 supported
+fork_storm         MISSED     manual                  -  pid_exhaustion (supported)         pid_exhaustion            1 supported
+fork_storm         MISSED     manual                  -  pid_exhaustion (supported)         pid_exhaustion            1 supported
+dentry_bloat       MISSED     manual                  -  kernel_memory_growth (weak)        kernel_memory_growth      1 weak
+dentry_bloat       MISSED     manual                  -  cpu_contention (not_supported)     kernel_memory_growth      - not_supported
+
+== totals over fault runs
+detected automatically         10/20
+expected cause ranked first    17/20   (of which 'supported': 14)
+runs with another cause also 'supported'  2/20
+detection latency (auto)       median 4.84 s, max 7.34 s
+false triggers during baselines 0 (over 22 baselines of the run)
+no_fault: auto triggers 0/2, verdicts ['unknown', 'unknown'], top ['disk_saturation/not_supported', 'cpu_contention/not_supported']
+not detected in at least one rep: close_wait_leak, dentry_bloat, fork_storm, memory_oom, memory_pressure

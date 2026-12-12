@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	taskRecSize = 96
+	taskRecSize = 112
 	tcpRecSize  = 80
 )
 
@@ -133,6 +133,10 @@ func (it *Iter) Processes() ([]Process, Cost, error) {
 			p.RSSBytes = le.Uint64(r[40:]) * it.pageSize
 			p.CgroupID = le.Uint64(r[48:])
 			p.Comm = cstr(r[72:88])
+			p.FDNext, p.FDTable = le.Uint32(r[96:]), le.Uint32(r[100:])
+			if lim := le.Uint64(r[104:]); lim < 1<<31 {
+				p.NoFile = uint32(lim)
+			}
 		}
 	}
 	// parent in the agent's pid namespace (0 if the parent is outside it)

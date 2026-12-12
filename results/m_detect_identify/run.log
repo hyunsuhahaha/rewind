@@ -1,0 +1,44 @@
+[03:10:06] node: 12 cpus, kernel 6.6.87.2-microsoft-standard-WSL2; baseline 30s, detect window 12s, reps 2, shipped defaults
+[03:10:06] == no_fault rep 1
+[03:11:00] == cpu_saturation rep 1
+   auto   cpu_psi         +4.84s  top=cpu_contention(supported)  expected rank=1 supported  entities=['stress-ng-cpu', 'stress-ng-cpu', 'stress-ng-cpu', 'stress-ng-cpu']
+[03:11:48] == cgroup_throttle rep 1
+   auto   cpu_psi         +4.91s  top=cgroup_cpu_throttling(supported)  expected rank=1 supported  entities=['/rewind-m/thr']
+[03:12:34] == memory_oom rep 1
+   manual manual          +12.34s  top=memory_oom(supported)  expected rank=1 supported  entities=['/rewind-m', 'stress-ng-vm', 'stress-ng-vm', 'stress-ng-vm']
+[03:13:28] == memory_pressure rep 1
+   manual manual          +12.27s  top=memory_pressure(supported)  expected rank=1 supported  entities=['/rewind-m/memhigh']
+[03:14:23] == disk_saturation rep 1
+   auto   disk_queue      +3.84s  top=disk_saturation(weak)  expected rank=1 weak  entities=['8:96', 'fio', 'fio', 'fio']
+[03:15:11] == tcp_loss rep 1
+   auto   tcp_retransmit  +7.26s  top=tcp_loss(supported)  expected rank=1 supported  entities=['10.204.0.2:9500', '10.204.0.1:52894']
+[03:16:01] == close_wait_leak rep 1
+   manual manual          +12.24s  top=socket_leak(supported)  expected rank=1 supported  entities=['local port 44131']
+[03:16:55] == listen_overflow rep 1
+   auto   tcp_retransmit  +3.85s  top=tcp_loss(supported)  expected rank=2 supported  entities=['127.0.0.1:36039']
+[03:17:42] == fork_storm rep 1
+   manual manual          +12.29s  top=pid_exhaustion(supported)  expected rank=1 supported  entities=['/rewind-m/pids', 'sleep']
+[03:18:36] == dentry_bloat rep 1
+   manual manual          +12.29s  top=pid_exhaustion(supported)  expected rank=1 supported  entities=['/rewind-m/pids', 'sleep']
+[03:19:30] == no_fault rep 2
+   manual manual          +12.31s  top=cpu_contention(not_supported)  expected rank=None None  entities=['containerd', 'dockerd', 'k3s', 'argocd-applicat']
+[03:20:24] == cpu_saturation rep 2
+   auto   cpu_psi         +4.81s  top=cpu_contention(supported)  expected rank=1 supported  entities=['stress-ng-cpu', 'stress-ng', 'stress-ng-cpu', 'stress-ng-cpu']
+[03:21:11] == cgroup_throttle rep 2
+   auto   cpu_psi         +4.86s  top=cgroup_cpu_throttling(supported)  expected rank=1 supported  entities=['/rewind-m/thr']
+[03:21:57] == memory_oom rep 2
+   manual manual          +12.49s  top=memory_oom(supported)  expected rank=1 supported  entities=['/rewind-m', 'stress-ng-vm', 'stress-ng-vm', 'stress-ng-vm']
+[03:22:51] == memory_pressure rep 2
+   manual manual          +12.33s  top=memory_pressure(supported)  expected rank=1 supported  entities=['/rewind-m/memhigh']
+[03:23:45] == disk_saturation rep 2
+   auto   disk_queue      +3.86s  top=disk_saturation(weak)  expected rank=1 weak  entities=['8:96', 'fio', 'fio', 'fio']
+[03:24:34] == tcp_loss rep 2
+   auto   tcp_retransmit  +7.34s  top=tcp_loss(supported)  expected rank=1 supported  entities=['10.204.0.2:9500']
+[03:25:24] == close_wait_leak rep 2
+   manual manual          +12.33s  top=socket_leak(supported)  expected rank=1 supported  entities=['local port 44119']
+[03:26:18] == listen_overflow rep 2
+   auto   tcp_retransmit  +3.88s  top=tcp_loss(supported)  expected rank=2 supported  entities=['127.0.0.1:44271']
+[03:27:05] == fork_storm rep 2
+   manual manual          +12.28s  top=pid_exhaustion(supported)  expected rank=1 supported  entities=['/rewind-m/pids', 'sleep']
+[03:27:59] == dentry_bloat rep 2
+   manual manual          +12.32s  top=cpu_contention(not_supported)  expected rank=None not_supported  entities=['k3s', 'containerd', 'dockerd', 'kworker/2:0']

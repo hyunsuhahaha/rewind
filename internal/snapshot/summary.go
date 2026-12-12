@@ -295,3 +295,17 @@ func ViewAt(kfs []*Keyframe, t uint64) *View {
 	}
 	return view(prev, kfs[idx])
 }
+
+// FiredChanges returns the indicators that left their normal range (nil-safe).
+func (s *Summary) FiredChanges() []Indicator {
+	if s == nil {
+		return nil
+	}
+	var out []Indicator
+	for _, i := range s.Changes {
+		if i.Fired {
+			out = append(out, i)
+		}
+	}
+	return out
+}

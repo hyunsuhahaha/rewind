@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"strings"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -93,6 +94,9 @@ func Category(trigType string) string {
 		return "disk"
 	case "tcp_retransmit":
 		return "network"
+	}
+	if strings.HasPrefix(trigType, "state_") {
+		return "state" // no event-category boost: the evidence is in the keyframes
 	}
 	return "manual"
 }

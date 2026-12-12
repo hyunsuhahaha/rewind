@@ -627,6 +627,96 @@ func LimitsComponent() Component {
 	}}
 }
 
+// ---------------------------------------------------------------- filesystems
+
+// FSStat is one mounted block-device filesystem (df-style numbers).
+type FSStat struct {
+	Mount       string  `json:"mount"`
+	Type        string  `json:"type"`
+	Dev         string  `json:"dev"` // major:minor
+	SizeBytes   uint64  `json:"size_bytes"`
+	AvailBytes  uint64  `json:"avail_bytes"` // available to unprivileged users
+	UsedPct     float64 `json:"used_pct"`    // used / (used + avail), as df
+	Inodes      uint64  `json:"inodes,omitempty"`
+	InodesFree  uint64  `json:"inodes_free,omitempty"`
+	InodesPct   float64 `json:"inodes_used_pct,omitempty"`
+	ReadOnly    bool    `json:"read_only,omitempty"` // superblock read-only (e.g. ext4 errors=remount-ro after an I/O error)
+}
+
+// diskFS: filesystems that live on a block device. Virtual (proc, sysfs,
+// cgroup), memory (tmpfs) and union (overlay: its upper dir is counted on the
+// underlying filesystem) types are skipped.
+var diskFS = map[string]bool{"ext2": true, "ext3": true, "ext4": true, "xfs": true, "btrfs": true, "f2fs": true,
+	"vfat": true, "exfat": true, "ntfs3": true, "zfs": true, "jfs": true, "reiserfs": true}
+
+// FSComponent: space and inodes of each block-device filesystem, one
+// statfs per distinct device (the shortest mount point represents it).
+// Disk-full (ENOSPC) and inode exhaustion are invisible to the I/O signals.
+func FSComponent() Component {
+	var f fileReader
+	return Component{Name: "fs", Collect: func() (any, error) {
+		b, err := f.read("/proc/self/mountinfo")
+		if err != nil {
+			return nil, err
+		}
+		type m struct {
+			mount, typ string
+			ro         bool
+		}
+		byDev := map[string]m{}
+		for _, line := range bytes.Split(b, []byte{'\n'}) {
+			// id parent major:minor root mount opts [optional...] - fstype source superopts
+			fields := bytes.Fields(line)
+			sep := -1
+			for i, x := range fields {
+				if len(x) == 1 && x[0] == '-' {
+					sep = i
+					break
+				}
+			}
+			if sep < 5 || sep+1 >= len(fields) || !diskFS[string(fields[sep+1])] {
+				continue
+			}
+			dev, mnt := string(fields[2]), unescapeMount(string(fields[4]))
+			// super options (after the source): the filesystem's own state, which
+			// an emergency remount changes while the per-mount flags stay "rw"
+			ro := sep+3 < len(fields) && (bytes.Equal(fields[sep+3], []byte("ro")) || bytes.HasPrefix(fields[sep+3], []byte("ro,")))
+			if cur, ok := byDev[dev]; !ok || len(mnt) < len(cur.mount) {
+				byDev[dev] = m{mnt, string(fields[sep+1]), ro}
+			}
+		}
+		out := make([]FSStat, 0, len(byDev))
+		for dev, x := range byDev {
+			var st unix.Statfs_t
+			if unix.Statfs(x.mount, &st) != nil {
+				continue
+			}
+			bs := uint64(st.Bsize)
+			used := (st.Blocks - st.Bfree) * bs
+			avail := st.Bavail * bs
+			r := FSStat{Mount: x.mount, Type: x.typ, Dev: dev, SizeBytes: st.Blocks * bs, AvailBytes: avail, ReadOnly: x.ro}
+			if used+avail > 0 {
+				r.UsedPct = round3(100 * float64(used) / float64(used+avail))
+			}
+			if st.Files > 0 {
+				r.Inodes, r.InodesFree = st.Files, st.Ffree
+				r.InodesPct = round3(100 * float64(st.Files-st.Ffree) / float64(st.Files))
+			}
+			out = append(out, r)
+		}
+		sort.Slice(out, func(i, j int) bool { return out[i].Mount < out[j].Mount })
+		return out, nil
+	}}
+}
+
+func unescapeMount(s string) string {
+	if !strings.Contains(s, "\\") {
+		return s
+	}
+	r := strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
+	return r.Replace(s)
+}
+
 // ---------------------------------------------------------------- registry
 
 // Registry lists every known component in a stable order.
@@ -641,7 +731,7 @@ func Registry() []Component {
 	}
 	list := []Component{
 		SchedComponent(), MemoryComponent(), SlabComponent(), DiskComponent(), NetComponent(),
-		cg, KmsgComponent(4, 200), InterruptsComponent(), LimitsComponent(),
+		cg, KmsgComponent(4, 200), InterruptsComponent(), LimitsComponent(), FSComponent(),
 	}
 	for i := range list {
 		if list[i].Backend == "" {

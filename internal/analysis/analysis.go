@@ -11,18 +11,22 @@
 package analysis
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
+	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"rewind/internal/bundle"
 	"rewind/internal/event"
 	"rewind/internal/sampler"
+	"rewind/internal/snapshot"
 )
 
-const EngineVersion = "rewind-rules/v1"
+const EngineVersion = "rewind-rules/v2"
 
 type Evidence struct {
 	Kind string `json:"kind"` // fact | inference
@@ -363,10 +367,18 @@ func Dir(dir string) (Result, error) {
 			return Result{}, err
 		}
 	}
-	return analyze(m, met.Samples, a), nil
+	var st *snapshot.Summary
+	if b, err := os.ReadFile(filepath.Join(dir, "state-summary.json")); err == nil {
+		var s snapshot.Summary
+		if json.Unmarshal(b, &s) == nil {
+			st = &s
+		}
+	}
+	return analyze(m, met.Samples, a, st), nil
 }
 
-func analyze(m bundle.Manifest, samples []sampler.Sample, a *aggs) Result {
+func analyze(m bundle.Manifest, samples []sampler.Sample, a *aggs, st *snapshot.Summary) Result {
+	sv := newStateView(st)
 	res := Result{IncidentID: m.IncidentID, EngineVersion: EngineVersion, GeneratedAt: time.Now().UTC(), DataOrigin: m.DataOrigin}
 	cv := event.NewConverter(m.ClockSync)
 	trig := m.Trigger.TsMonoNs
@@ -539,6 +551,17 @@ func analyze(m bundle.Manifest, samples []sampler.Sample, a *aggs) Result {
 			}
 			c.Entities = append(c.Entities, Entity{Kind: "process", Key: fmt.Sprintf("pid:%d", t.PID), Label: t.Comm, Values: map[string]any{"role": "delayed_task", "events": t.Events, "max_delay_ms": t.MaxDelayMs}})
 		}
+		if busy, ok := sv.get("sched.cpu_busy_pct"); ok && busy.Fired && score >= 2 {
+			for i, t := range busy.Top {
+				if i == 0 {
+					c.Supporting = append(c.Supporting, inf(fmt.Sprintf("largest CPU consumers by cgroup at the trigger: %s", indTop(busy)), refState))
+				}
+				c.Entities = append(c.Entities, Entity{Kind: "cgroup", Key: "cgroup:" + t.Name, Label: t.Name, Values: map[string]any{"role": "top_cpu_consumer", "cores": t.Value}})
+			}
+		}
+		if thr, ok := sv.get("cgroup.max_throttled_pct"); ok && thr.Fired && util.Incident < 0.85 {
+			c.Contradicting = append(c.Contradicting, inf(fmt.Sprintf("a cgroup was CPU-throttled (%s) while the node had idle CPU: delay is more likely the cgroup's quota than contention", indText(thr)), refState))
+		}
 		c.NextSteps = []string{
 			"check cgroup cpu.stat (nr_throttled, throttled_usec) of the delayed tasks' cgroups to separate CFS throttling from contention",
 			"compare per-CPU distribution: delay concentrated on few CPUs suggests affinity/IRQ imbalance",
@@ -696,6 +719,12 @@ func analyze(m bundle.Manifest, samples []sampler.Sample, a *aggs) Result {
 		res.Candidates = append(res.Candidates, c)
 	}
 
+	res.Candidates = append(res.Candidates, stateCandidates(sv, rose(memPSI, 2, 10))...)
+	explainRetransmitsByListenOverflow(res.Candidates)
+	if sv.empty() {
+		cov.Notes = append(cov.Notes, "no state keyframe indicators in this bundle: memory, cgroup-limit, socket-leak and process-limit causes cannot be evaluated")
+	}
+
 	// verdicts
 	for i := range res.Candidates {
 		c := &res.Candidates[i]
@@ -713,16 +742,25 @@ func analyze(m bundle.Manifest, samples []sampler.Sample, a *aggs) Result {
 		if c.Contradicting == nil {
 			c.Contradicting = []Evidence{}
 		}
+		if c.Entities == nil {
+			c.Entities = []Entity{}
+		}
+		if c.NextSteps == nil {
+			c.NextSteps = []string{}
+		}
 	}
 	sort.SliceStable(res.Candidates, func(i, j int) bool { return res.Candidates[i].Score > res.Candidates[j].Score })
-	if memPSI.Incident >= 10 && rose(memPSI, 2, 10) {
-		res.Facts = append(res.Facts, f("memory pressure also rose ("+cmp(memPSI)+"); memory is outside the MVP analysis scope", "metrics.json"))
+	if sv.empty() && memPSI.Incident >= 10 && rose(memPSI, 2, 10) {
+		res.Facts = append(res.Facts, f("memory pressure also rose ("+cmp(memPSI)+"); without state keyframes memory causes are not evaluated", "metrics.json"))
+	}
+	for _, i := range st.FiredChanges() {
+		res.Facts = append(res.Facts, f(indText(i), refState))
 	}
 
 	top := res.Candidates[0]
 	if top.Verdict == "not_supported" {
 		res.Verdict = "unknown"
-		res.Summary = "Unknown: no candidate is supported by the recorded evidence. The trigger fired, but CPU, disk and TCP signals in this bundle do not explain it."
+		res.Summary = "Unknown: no candidate is supported by the recorded evidence. The trigger fired, but neither the per-second signals nor the node state indicators in this bundle explain it."
 	} else {
 		res.Verdict = "candidate_identified"
 		res.Summary = fmt.Sprintf("Most supported candidate: %s (%s, score %.0f). This is a ranked hypothesis based on correlated evidence, not a confirmed root cause.", top.Title, top.Verdict, top.Score)
@@ -745,6 +783,50 @@ func analyze(m bundle.Manifest, samples []sampler.Sample, a *aggs) Result {
 		"application-level latency and error logs for the same wall-clock window",
 	}
 	return res
+}
+
+// explainRetransmitsByListenOverflow: when a local listener's accept queue
+// overflowed, the kernel drops the handshakes and the clients retransmit
+// their SYNs. Those retransmits are a consequence, not packet loss. If the
+// retransmits concentrate on the overflowing listener's port, tcp_loss loses
+// its primary evidence (-2). Added after experiment M, where listen_overflow
+// ranked second behind tcp_loss in both runs (docs/investigation.md).
+func explainRetransmitsByListenOverflow(cs []Candidate) {
+	var lo, tl *Candidate
+	for i := range cs {
+		switch cs[i].ID {
+		case "listen_overflow":
+			lo = &cs[i]
+		case "tcp_loss":
+			tl = &cs[i]
+		}
+	}
+	if lo == nil || tl == nil || lo.Score < 4 || tl.Score <= 0 {
+		return
+	}
+	ports := map[string]bool{}
+	for _, e := range lo.Entities {
+		var p int
+		if _, err := fmt.Sscanf(e.Label, "listener port %d", &p); err == nil {
+			ports[fmt.Sprint(p)] = true
+		}
+	}
+	for _, e := range tl.Entities {
+		if i := strings.LastIndexByte(e.Label, ':'); i >= 0 && ports[e.Label[i+1:]] {
+			tl.Score -= 2
+			tl.Contradicting = append(tl.Contradicting, Evidence{Kind: "inference", Ref: refState,
+				Text: fmt.Sprintf("the retransmits go to %s, a local listener whose accept queue overflowed: they are clients retrying dropped handshakes, explained by the overflow rather than by packet loss", e.Label)})
+			return
+		}
+	}
+}
+
+func indTop(i snapshot.Indicator) string {
+	var p []string
+	for _, c := range i.Top {
+		p = append(p, fmt.Sprintf("%s %s", c.Name, num(c.Value)))
+	}
+	return strings.Join(p, ", ")
 }
 
 func sumHist(ss []sampler.Sample, sched bool) []uint64 {

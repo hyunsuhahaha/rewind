@@ -30,7 +30,7 @@ func emptyAggs() *aggs {
 
 func TestFlatSignalsAreUnknown(t *testing.T) {
 	ss := samples(90, func(i int, s *sampler.Sample) { s.CPUSome, s.CPUUtil, s.RunnablePerCPU = 10, .2, .5 })
-	r := analyze(manifest(60), ss, emptyAggs())
+	r := analyze(manifest(60), ss, emptyAggs(), nil)
 	if r.Verdict != "unknown" {
 		t.Fatalf("verdict %q on flat data, want unknown: %s", r.Verdict, r.Summary)
 	}
@@ -43,7 +43,7 @@ func TestCPUContentionSupported(t *testing.T) {
 			s.CPUSome, s.CPUUtil, s.RunnablePerCPU, s.Sched.P99Us = 90, 1, 3.5, 65536
 		}
 	})
-	r := analyze(manifest(60), ss, emptyAggs())
+	r := analyze(manifest(60), ss, emptyAggs(), nil)
 	if r.Candidates[0].ID != "cpu_contention" || r.Candidates[0].Verdict != "supported" {
 		t.Fatalf("top = %+v", r.Candidates[0])
 	}
@@ -62,7 +62,7 @@ func TestHighPSIBaselineDoesNotHideSaturation(t *testing.T) {
 			s.CPUSome, s.CPUUtil, s.RunnablePerCPU, s.Sched.P99Us = 85, 1, 3.3, 65536
 		}
 	})
-	r := analyze(manifest(60), ss, emptyAggs())
+	r := analyze(manifest(60), ss, emptyAggs(), nil)
 	if r.Candidates[0].ID != "cpu_contention" || r.Candidates[0].Verdict == "not_supported" {
 		t.Fatalf("top = %+v", r.Candidates[0])
 	}
@@ -76,7 +76,7 @@ func TestBaselineExcludesIncident(t *testing.T) {
 			s.IOSome = 80
 		}
 	})
-	r := analyze(manifest(60), ss, emptyAggs())
+	r := analyze(manifest(60), ss, emptyAggs(), nil)
 	for _, sig := range r.Details.Signals {
 		if sig.Name == "psi_io_some" && sig.Baseline != 1 {
 			t.Fatalf("baseline contaminated: %+v", sig)
@@ -92,7 +92,7 @@ func TestAsyncDiskSaturationWithoutPSI(t *testing.T) {
 			s.DiskQueue, s.DiskUtil, s.Block.P99Us, s.Block.Count = 60, 1, 16384, 40000
 		}
 	})
-	r := analyze(manifest(60), ss, emptyAggs())
+	r := analyze(manifest(60), ss, emptyAggs(), nil)
 	if r.Candidates[0].ID != "disk_saturation" || r.Candidates[0].Verdict != "supported" {
 		t.Fatalf("top = %+v", r.Candidates[0])
 	}

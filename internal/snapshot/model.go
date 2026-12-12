@@ -32,6 +32,11 @@ type Process struct {
 	CgroupID       uint64 `json:"cgroup_id,omitempty"`
 	CtxSwVol       uint64 `json:"ctxsw_voluntary,omitempty"`
 	CtxSwInvol     uint64 `json:"ctxsw_involuntary,omitempty"`
+	// File descriptors (iterator only): lowest possibly-free fd, allocated
+	// table size, RLIMIT_NOFILE soft limit (0 = unlimited/unknown).
+	FDNext  uint32 `json:"fd_next,omitempty"`
+	FDTable uint32 `json:"fd_table,omitempty"`
+	NoFile  uint32 `json:"nofile,omitempty"`
 }
 
 // Socket is one TCP socket at the keyframe instant.

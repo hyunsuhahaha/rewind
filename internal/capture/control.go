@@ -284,6 +284,7 @@ func nowWall() string { return time.Now().UTC().Format(time.RFC3339Nano) }
 var defaultComponentModes = map[string]string{
 	"sched": "keyframe", "memory": "keyframe", "slab": "trigger", "disk": "keyframe", "netstat": "keyframe",
 	"cgroup": "keyframe", "kmsg": "keyframe", "interrupts": "trigger", "limits": "trigger",
+	"fs": "keyframe", // statfs per device: cost measured in experiment K3 (docs/state-snapshot.md)
 }
 
 func (r *Recorder) initControls() {

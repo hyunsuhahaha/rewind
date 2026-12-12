@@ -23,6 +23,70 @@ type Indicator struct {
 	Baseline  float64 `json:"baseline"`
 	Fired     bool    `json:"fired"`
 	Detail    string  `json:"detail,omitempty"`
+	// Top: the largest contributors to Value (cgroup path, local port,
+	// device, process name), so the incident view and the investigation
+	// engine can say *which* workload, not only that a node-level value moved.
+	Top []Contrib `json:"top,omitempty"`
+	// Trend (gauges only): "rising" when the value kept growing over the
+	// keyframes between the baseline end and the trigger - the signature of
+	// accumulation (leaks, backlogs) as opposed to a one-off burst.
+	Trend string `json:"trend,omitempty"`
+}
+
+type Contrib struct {
+	Name  string  `json:"name"`
+	Value float64 `json:"value"`
+}
+
+// tops collects contributors while computing values at the trigger; nil
+// while computing baseline values (no allocation on that path).
+type tops map[string][]Contrib
+
+func (t tops) set(key string, c []Contrib) {
+	if t != nil && len(c) > 0 {
+		t[key] = c
+	}
+}
+
+const topN = 3
+
+// topOf returns the n largest positive values. With hier, cgroup paths whose
+// value is mostly explained (>= 80 %) by a listed descendant are dropped, so
+// a hierarchical counter (cpu usage, oom_kill) names the leaf workload rather
+// than every ancestor.
+func topOf(v map[string]float64, hier bool, n int) []Contrib {
+	var c []Contrib
+	for k, x := range v {
+		if x > 0 {
+			c = append(c, Contrib{k, round3(x)})
+		}
+	}
+	sort.Slice(c, func(i, j int) bool {
+		if c[i].Value != c[j].Value {
+			return c[i].Value > c[j].Value
+		}
+		return len(c[i].Name) > len(c[j].Name)
+	})
+	if hier {
+		var keep []Contrib
+		for _, x := range c {
+			explained := false
+			for _, y := range c {
+				if y.Name != x.Name && strings.HasPrefix(y.Name, strings.TrimSuffix(x.Name, "/")+"/") && y.Value >= 0.8*x.Value {
+					explained = true
+					break
+				}
+			}
+			if !explained {
+				keep = append(keep, x)
+			}
+		}
+		c = keep
+	}
+	if len(c) > n {
+		c = c[:n]
+	}
+	return c
 }
 
 // spec: fired when value >= max(Min, baseline*Factor + Add).
@@ -72,6 +136,10 @@ var (
 	iThrottle   = def("cgroup", "max_throttled_pct", "% of periods", 20, 2, 10)
 	iCgOOM      = def("cgroup", "oom_kill", "kills", 1, 1, 1)
 	iCgMemMax   = def("cgroup", "memory_max_events", "events", 1, 1, 1)
+	iCgMemHigh  = def("cgroup", "memory_high_events", "events/s", 10, 5, 10)
+	// not an indicator of its own: the top CPU consumers by cgroup, attached
+	// to sched.cpu_busy_pct so a saturated node names its noisy neighbour
+	iCgCPUCores = "cgroup._cpu_cores"
 	iCgPids     = def("cgroup", "max_pids_pct", "% of pids.max", 90, 1.2, 10)
 	iCgMemPress = def("cgroup", "max_memory_pressure_pct", "% stalled", 10, 3, 5)
 	iCgIOPress  = def("cgroup", "max_io_pressure_pct", "% stalled", 20, 3, 10)
@@ -91,6 +159,21 @@ var (
 	iSynRecv   = def("socket", "syn_recv", "sockets", 50, 3, 20)
 	iListenFul = def("socket", "listen_queue_full", "listeners", 1, 1, 1)
 	iSockRetr  = def("socket", "retransmitting_sockets", "sockets", 5, 3, 3)
+	iSynSent   = def("socket", "syn_sent", "sockets", 20, 3, 10)
+
+	// Added for experiment N (operational faults); thresholds set before it ran.
+	iFDPct     = def("process", "max_fd_pct", "% of RLIMIT_NOFILE", 90, 1.1, 5)
+	iRSSGrowth = def("process", "max_rss_growth_mb", "MB", 128, 1, 128)
+	iFSUsed    = def("fs", "max_used_pct", "% used", 95, 1, 0.5)
+	iFSInodes  = def("fs", "max_inodes_used_pct", "% inodes", 95, 1, 0.5)
+
+	// Added from the failure catalog (docs/failure-catalog.md) before experiment N2 ran.
+	// TIME_WAIT: the default local port range holds 28,232 ports per
+	// (source ip, destination ip:port); a busy client normally keeps a few
+	// thousand. 10,000 = about a third of the range.
+	iTimeWait = def("socket", "time_wait", "sockets", 10000, 2, 2000)
+	// read-only filesystems that were writable at baseline (emergency remount)
+	iFSRO = def("fs", "read_only_count", "filesystems", 1, 1, 1)
 )
 
 func comp[T any](k *Keyframe, name string) (T, bool) {
@@ -103,7 +186,7 @@ func comp[T any](k *Keyframe, name string) (T, bool) {
 }
 
 // gauges: values readable from one keyframe.
-func gauges(k *Keyframe) map[string]float64 {
+func gauges(k *Keyframe, t tops) map[string]float64 {
 	g := map[string]float64{}
 	if s, ok := comp[SchedState](k, "sched"); ok && len(s.PerCPU) > 0 {
 		g[iProcsRunning] = float64(s.ProcsRunning) / float64(len(s.PerCPU))
@@ -116,12 +199,37 @@ func gauges(k *Keyframe) map[string]float64 {
 	}
 	if cs, ok := comp[[]CgroupStat](k, "cgroup"); ok {
 		mx := 0.0
+		per := map[string]float64{}
 		for _, c := range cs {
 			if c.PidsMax > 0 && c.PidsMax < 1<<22 {
-				mx = math.Max(mx, 100*float64(c.PidsCurrent)/float64(c.PidsMax))
+				v := 100 * float64(c.PidsCurrent) / float64(c.PidsMax)
+				mx = math.Max(mx, v)
+				if t != nil {
+					per[c.Path] = v
+				}
 			}
 		}
 		g[iCgPids] = mx
+		t.set(iCgPids, topOf(per, false, topN))
+	}
+	if fs, ok := comp[[]FSStat](k, "fs"); ok {
+		var used, ino, ro float64
+		ub, ib, rb := map[string]float64{}, map[string]float64{}, map[string]float64{}
+		for _, f := range fs {
+			if f.ReadOnly {
+				ro++
+				rb[fmt.Sprintf("%s (%s, dev %s)", f.Mount, f.Type, f.Dev)] = 1
+			}
+			used, ino = math.Max(used, f.UsedPct), math.Max(ino, f.InodesPct)
+			if t != nil {
+				ub[fmt.Sprintf("%s (%s, %s free)", f.Mount, f.Type, humanBytes(f.AvailBytes))] = f.UsedPct
+				ib[fmt.Sprintf("%s (%s, %d inodes free)", f.Mount, f.Type, f.InodesFree)] = f.InodesPct
+			}
+		}
+		g[iFSUsed], g[iFSInodes], g[iFSRO] = used, ino, ro
+		t.set(iFSRO, topOf(rb, false, topN))
+		t.set(iFSUsed, topOf(ub, false, topN))
+		t.set(iFSInodes, topOf(ib, false, topN))
 	}
 	if l, ok := comp[map[string]any](k, "limits"); ok {
 		fh, _ := l["file_handles"].(float64)
@@ -139,28 +247,81 @@ func gauges(k *Keyframe) map[string]float64 {
 			}
 		}
 		g[iDThreads], g[iZombies], g[iProcs] = d, z, float64(len(k.Processes))
-	}
-	if len(k.Sockets) > 0 {
-		var cw, sr, full float64
-		for _, s := range k.Sockets {
-			switch s.State {
-			case 8: // CLOSE_WAIT
-				cw++
-			case 3, 12: // SYN_RECV, NEW_SYN_RECV
-				sr++
-			case 10: // LISTEN: accept queue (recv_q) at its limit (send_q = backlog)
-				if s.SendQ > 0 && s.RecvQ >= s.SendQ {
-					full++
+		fdBy := map[string]float64{}
+		fdMax := 0.0
+		for _, p := range k.Processes {
+			if p.NoFile > 0 {
+				v := 100 * float64(p.FDNext) / float64(p.NoFile)
+				fdMax = math.Max(fdMax, v)
+				if t != nil && v > 0 {
+					fdBy[fmt.Sprintf("%s (pid %d, %d/%d fds)", p.Comm, p.PID, p.FDNext, p.NoFile)] = v
 				}
 			}
 		}
-		g[iCloseWait], g[iSynRecv], g[iListenFul] = cw, sr, full
+		g[iFDPct] = fdMax
+		t.set(iFDPct, topOf(fdBy, false, topN))
+		if t != nil {
+			byComm, dBy := map[string]float64{}, map[string]float64{}
+			for _, p := range k.Processes {
+				byComm[p.Comm]++
+				if p.DThreads > 0 {
+					dBy[p.Comm] += float64(p.DThreads)
+				}
+			}
+			t.set(iProcs, topOf(byComm, false, topN))
+			t.set(iDThreads, topOf(dBy, false, topN))
+		}
+	}
+	if len(k.Sockets) > 0 {
+		var cw, sr, full, ss, tw float64
+		var cwBy, srBy, fullBy, ssBy, twBy map[string]float64
+		if t != nil {
+			cwBy, srBy, fullBy, ssBy, twBy = map[string]float64{}, map[string]float64{}, map[string]float64{}, map[string]float64{}, map[string]float64{}
+		}
+		port := func(s Socket) string { return fmt.Sprintf("local port %d", s.SPort) }
+		for _, s := range k.Sockets {
+			switch s.State {
+			case 2: // SYN_SENT: connect() waiting for the peer; the remote names the upstream
+				ss++
+				if t != nil {
+					ssBy[fmt.Sprintf("remote %s:%d", s.Dst, s.DPort)]++
+				}
+			case 6: // TIME_WAIT: the local side closed first; ports stay reserved for 60 s per destination
+				tw++
+				if t != nil {
+					twBy[fmt.Sprintf("remote %s:%d", s.Dst, s.DPort)]++
+				}
+			case 8: // CLOSE_WAIT: the local side has not closed; the local port names the service
+				cw++
+				if t != nil {
+					cwBy[port(s)]++
+				}
+			case 3, 12: // SYN_RECV, NEW_SYN_RECV
+				sr++
+				if t != nil {
+					srBy[port(s)]++
+				}
+			case 10: // LISTEN: accept queue (recv_q) at its limit (send_q = backlog)
+				if s.SendQ > 0 && s.RecvQ >= s.SendQ {
+					full++
+					if t != nil {
+						fullBy[fmt.Sprintf("listener port %d (backlog %d)", s.SPort, s.SendQ)] = float64(s.RecvQ)
+					}
+				}
+			}
+		}
+		g[iCloseWait], g[iSynRecv], g[iListenFul], g[iSynSent], g[iTimeWait] = cw, sr, full, ss, tw
+		t.set(iTimeWait, topOf(twBy, false, topN))
+		t.set(iSynSent, topOf(ssBy, false, topN))
+		t.set(iCloseWait, topOf(cwBy, false, topN))
+		t.set(iSynRecv, topOf(srBy, false, topN))
+		t.set(iListenFul, topOf(fullBy, false, topN))
 	}
 	return g
 }
 
 // rates: values that need two keyframes a (earlier) and b.
-func rates(a, b *Keyframe) map[string]float64 {
+func rates(a, b *Keyframe, t tops) map[string]float64 {
 	r := map[string]float64{}
 	dt := float64(int64(b.Ts())-int64(a.Ts())) / 1e9
 	if dt <= 0 {
@@ -206,6 +367,7 @@ func rates(a, b *Keyframe) map[string]float64 {
 				prev[d.Name] = d
 			}
 			var util, q, await float64
+			busiest := ""
 			for _, y := range db {
 				x, ok := prev[y.Name]
 				if !ok {
@@ -213,7 +375,7 @@ func rates(a, b *Keyframe) map[string]float64 {
 				}
 				u := float64(y.IOMs-x.IOMs) / (dt * 1000) * 100
 				if u > util {
-					util = u
+					util, busiest = u, y.Name
 					q = float64(y.WeightedMs-x.WeightedMs) / (dt * 1000)
 					ios := float64(y.Reads + y.Writes - x.Reads - x.Writes)
 					if ios > 0 {
@@ -224,6 +386,11 @@ func rates(a, b *Keyframe) map[string]float64 {
 				}
 			}
 			r[iDiskUtil], r[iDiskQueue], r[iDiskAwait] = math.Min(util, 100), q, await
+			if busiest != "" {
+				for _, k := range []string{iDiskUtil, iDiskQueue, iDiskAwait} {
+					t.set(k, []Contrib{{busiest, round3(r[k])}})
+				}
+			}
 		}
 	}
 	if na, ok := comp[NetState](a, "netstat"); ok {
@@ -247,29 +414,57 @@ func rates(a, b *Keyframe) map[string]float64 {
 			for _, c := range ca {
 				prev[c.Path] = c
 			}
-			var thr, oom, mmax, mp, ip, cp float64
+			var thr, oom, mmax, mhigh, mp, ip, cp float64
+			var by map[string]map[string]float64
+			if t != nil {
+				by = map[string]map[string]float64{}
+				for _, k := range []string{iThrottle, iCgOOM, iCgMemMax, iCgMemHigh, iCgMemPress, iCgIOPress, iCgCPUPress, iCgCPUCores} {
+					by[k] = map[string]float64{}
+				}
+			}
+			put := func(k, path string, v float64) {
+				if by != nil && v > 0 {
+					by[k][path] = v
+				}
+			}
 			for _, y := range cb {
 				x, ok := prev[y.Path]
 				if !ok {
 					continue
 				}
 				if p := float64(y.NrPeriods - x.NrPeriods); p > 0 {
-					if v := 100 * float64(y.NrThrottled-x.NrThrottled) / p; v > thr {
-						thr = v
-					}
+					v := 100 * float64(y.NrThrottled-x.NrThrottled) / p
+					thr = math.Max(thr, v)
+					put(iThrottle, y.Path, v)
 				}
 				if y.Path != "/" { // root's oom counters double-count children
 					oom += float64(y.OOMKill - x.OOMKill)
 					mmax += float64(y.MemMaxEvents - x.MemMaxEvents)
+					mhigh += float64(y.MemHighEvents - x.MemHighEvents)
+					put(iCgOOM, y.Path, float64(y.OOMKill-x.OOMKill))
+					put(iCgMemMax, y.Path, float64(y.MemMaxEvents-x.MemMaxEvents))
+					put(iCgMemHigh, y.Path, float64(y.MemHighEvents-x.MemHighEvents))
+					put(iCgCPUCores, y.Path, float64(y.CPUUsageUs-x.CPUUsageUs)/(dt*1e6))
 				}
-				if v := float64(y.MemPressureUs-x.MemPressureUs) / (dt * 1e6) * 100; v > mp {
-					mp = v
-				}
-				ip = math.Max(ip, float64(y.IOPressureUs-x.IOPressureUs)/(dt*1e6)*100)
-				cp = math.Max(cp, float64(y.CPUPressureUs-x.CPUPressureUs)/(dt*1e6)*100)
+				v := float64(y.MemPressureUs-x.MemPressureUs) / (dt * 1e6) * 100
+				mp = math.Max(mp, v)
+				put(iCgMemPress, y.Path, v)
+				v = float64(y.IOPressureUs-x.IOPressureUs) / (dt * 1e6) * 100
+				ip = math.Max(ip, v)
+				put(iCgIOPress, y.Path, v)
+				v = float64(y.CPUPressureUs-x.CPUPressureUs) / (dt * 1e6) * 100
+				cp = math.Max(cp, v)
+				put(iCgCPUPress, y.Path, v)
 			}
-			r[iThrottle], r[iCgOOM], r[iCgMemMax] = thr, oom, mmax
+			r[iThrottle], r[iCgOOM], r[iCgMemMax], r[iCgMemHigh] = thr, oom, mmax, mhigh
 			r[iCgMemPress], r[iCgIOPress], r[iCgCPUPress] = mp, ip, cp
+			if by != nil {
+				// hierarchical counters name the leaf; per-cgroup ratios are not hierarchical
+				hier := map[string]bool{iCgOOM: true, iCgMemMax: true, iCgMemHigh: true, iCgCPUCores: true}
+				for k, m := range by {
+					t.set(k, topOf(m, hier[k], topN))
+				}
+			}
 		}
 	}
 	if ia, ok := comp[map[string]json.RawMessage](a, "interrupts"); ok {
@@ -312,11 +507,20 @@ func rates(a, b *Keyframe) map[string]float64 {
 			}
 		}
 		r[iSockRetr] = n
+		if t != nil {
+			by := map[string]float64{}
+			for _, s := range b.Sockets {
+				if p, ok := prev[s.Sk]; ok && s.Retrans > p {
+					by[fmt.Sprintf("remote %s:%d", s.Dst, s.DPort)]++
+				}
+			}
+			t.set(iSockRetr, topOf(by, false, topN))
+		}
 	}
 	return r
 }
 
-var kmsgCause = regexp.MustCompile(`(?i)out of memory|oom-kill|killed process|hung_task|blocked for more than|soft lockup|hard lockup|rcu.*stall|i/o error|blk_update_request|ext4-fs error|xfs.*error|nfs.*not responding|link is down|nf_conntrack: table full|possible syn flooding|too many open files|cgroup out of memory`)
+var kmsgCause = regexp.MustCompile(`(?i)out of memory|oom-kill|killed process|hung_task|blocked for more than|soft lockup|hard lockup|rcu.*stall|i/o error|blk_update_request|ext4-fs error|xfs.*error|remounting filesystem read-only|journal (aborted|has aborted)|nfs.*not responding|link is down|nf_conntrack: table full|possible syn flooding|too many open files|cgroup out of memory|fork rejected by pids controller`)
 
 func kmsgCount(kfs []*Keyframe) (n float64, lines []string) {
 	for _, k := range kfs {
@@ -365,27 +569,62 @@ func Compare(kfs []*Keyframe, baseEnd uint64, at *Keyframe) []Indicator {
 			break
 		}
 	}
-	cur := gauges(at)
-	for k, v := range rates(prevAt, at) {
+	top := tops{}
+	cur := gauges(at, top)
+	for k, v := range rates(prevAt, at, top) {
 		cur[k] = v
 	}
 	// cumulative counters since the fault window started
-	since := rates(base[len(base)-1], at)
+	sinceTop := tops{}
+	since := rates(base[len(base)-1], at, sinceTop)
 	for _, k := range []string{iOOM, iCgOOM, iCgMemMax, iListenOvf, iSoftnetDrp, iUDPErr} {
 		if v, ok := since[k]; ok {
 			cur[k] = v
+			if c, ok := sinceTop[k]; ok {
+				top[k] = c
+			}
 		}
+	}
+	if c, ok := top[iCgCPUCores]; ok {
+		top[iCPUUtil] = c
 	}
 	baseVals := map[string][]float64{}
 	for i, k := range base {
-		for n, v := range gauges(k) {
+		for n, v := range gauges(k, nil) {
 			baseVals[n] = append(baseVals[n], v)
 		}
 		if i > 0 {
-			for n, v := range rates(base[i-1], k) {
+			for n, v := range rates(base[i-1], k, nil) {
 				baseVals[n] = append(baseVals[n], v)
 			}
 		}
+	}
+	// resident memory growth per process since the baseline started (leaks)
+	if len(base[0].Processes) > 0 && len(at.Processes) > 0 {
+		type pk struct {
+			pid   uint32
+			start uint64
+		}
+		was := map[pk]uint64{}
+		for _, p := range base[0].Processes {
+			was[pk{p.PID, p.StartNs}] = p.RSSBytes
+		}
+		grow := map[string]float64{}
+		for _, p := range at.Processes {
+			g := float64(p.RSSBytes) - float64(was[pk{p.PID, p.StartNs}])
+			if g > 0 {
+				grow[fmt.Sprintf("%s (pid %d)", p.Comm, p.PID)] = g / (1 << 20)
+			}
+		}
+		gt := topOf(grow, false, topN)
+		top.set(iMemAvail, gt)
+		top.set(iRSSGrowth, gt)
+		if len(gt) > 0 {
+			cur[iRSSGrowth] = gt[0].Value
+		} else {
+			cur[iRSSGrowth] = 0
+		}
+		baseVals[iRSSGrowth] = []float64{0}
 	}
 	if sb, ok := cur["_slab"]; ok && len(baseVals["_slab"]) > 0 {
 		cur[iSlabMem] = sb - median(baseVals["_slab"])
@@ -408,6 +647,37 @@ func Compare(kfs []*Keyframe, baseEnd uint64, at *Keyframe) []Indicator {
 			baseVals[iSlab] = []float64{0}
 		}
 	}
+	// trend of gauges across the fault window (last baseline keyframe .. at)
+	trend := map[string]string{}
+	{
+		win := append([]*Keyframe{base[len(base)-1]}, after...)
+		series := map[string][]float64{}
+		for _, k := range win {
+			for n, v := range gauges(k, nil) {
+				series[n] = append(series[n], v)
+			}
+		}
+		for n, v := range series {
+			sp, ok := specs[n]
+			if !ok || len(v) < 3 {
+				continue
+			}
+			up := 0
+			for i := 1; i < len(v); i++ {
+				if v[i] >= v[i-1] {
+					up++
+				}
+			}
+			switch {
+			case v[len(v)-1]-v[0] >= math.Max(sp.add, 1) && float64(up) >= 0.7*float64(len(v)-1):
+				trend[n] = "rising"
+			case v[0]-v[len(v)-1] >= math.Max(sp.add, 1):
+				trend[n] = "falling"
+			default:
+				trend[n] = "flat"
+			}
+		}
+	}
 	kn, klines := kmsgCount(after)
 	kb, _ := kmsgCount(base[1:])
 	cur[iKmsgErr] = kn
@@ -428,6 +698,8 @@ func Compare(kfs []*Keyframe, baseEnd uint64, at *Keyframe) []Indicator {
 		if key == iSlab {
 			ind.Detail = slabDetail
 		}
+		ind.Top = top[key]
+		ind.Trend = trend[key]
 		out = append(out, ind)
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -455,6 +727,17 @@ func median(v []float64) float64 {
 }
 
 func round3(v float64) float64 { return math.Round(v*1000) / 1000 }
+
+func humanBytes(b uint64) string {
+	switch {
+	case b >= 1<<30:
+		return fmt.Sprintf("%.1f GiB", float64(b)/(1<<30))
+	case b >= 1<<20:
+		return fmt.Sprintf("%.1f MiB", float64(b)/(1<<20))
+	default:
+		return fmt.Sprintf("%d KiB", b>>10)
+	}
+}
 
 // String is a compact one-liner for logs and experiment output.
 func (i Indicator) String() string {

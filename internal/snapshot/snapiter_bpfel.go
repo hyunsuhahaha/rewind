@@ -28,6 +28,9 @@ type snapiterTaskRec struct {
 	Comm      [16]int8
 	NsTid     uint32
 	NsTgid    uint32
+	NextFd    uint32
+	MaxFds    uint32
+	NofileCur uint64
 }
 
 type snapiterTcpRec struct {
