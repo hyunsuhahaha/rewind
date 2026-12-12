@@ -1,0 +1,5 @@
+[00:56:58] node: 12 cpus, 141 cgroups, kernel 6.6.87.2-microsoft-standard-WSL2
+[00:57:28]   idle done (141 cgroups)
+[00:58:05]   cpu_saturated done (141 cgroups)
+[00:58:42]   cgroups_300 done (442 cgroups)
+[00:59:33]   cgroups_1000 done (1141 cgroups)

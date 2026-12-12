@@ -1,0 +1,11 @@
+== A. agent CPU (cores) and RSS by keyframe interval: median [min-max] over reps
+off     cores 0.0287 [0.0287-0.0290]  vs off +0%  rss 31.2 MB  keyframes kept None store 0.0 MB  last wall None us skew None us
+every1  cores 0.0227 [0.0225-0.0232]  vs off -21%  rss 154.2 MB  keyframes kept 22 store 31.4 MB  last wall 14209 us skew 14174.666 us
+every2  cores 0.0147 [0.0147-0.0155]  vs off -49%  rss 114.0 MB  keyframes kept 22 store 31.4 MB  last wall 13774 us skew 13741.559 us
+every5  cores 0.0095 [0.0090-0.0097]  vs off -67%  rss 96.0 MB  keyframes kept 9 store 12.9 MB  last wall 13180 us skew 13156.005 us
+
+== B. storage per keyframe (bytes)
+static  procs 2528 sockets 10013 | mem 1,498,549 | full json 2,323,010 gz  212,275 | delta json   78,105 gz   7,193 | encode cpu full 556.1 ms delta 74.6 ms (30 kf) | roundtrip True
+        120 s at 2 s = 61 keyframes: mem 87.2 MB, bundle full gz 12.35 MB vs delta gz 0.42 MB
+churn   procs 2534 sockets 15545 | mem 1,854,954 | full json 2,819,630 gz  282,670 | delta json  113,411 gz  10,633 | encode cpu full 1325.6 ms delta 165.5 ms (30 kf) | roundtrip True
+        120 s at 2 s = 61 keyframes: mem 107.9 MB, bundle full gz 16.44 MB vs delta gz 0.62 MB

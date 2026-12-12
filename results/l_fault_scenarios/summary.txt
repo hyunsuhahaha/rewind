@@ -1,0 +1,57 @@
+== A. expected (cause-naming) indicators: fired in how many reps
+cpu_saturation     PASS  sched.cpu_busy_pct 2/2 [100 (base 4.3) / 100 (base 3.72)]; sched.runqueue_wait_ms_per_s_per_cpu 2/2 [1.1e+03 (base 0.879) / 1.28e+03 (base 0.477)]; sched.procs_running_per_cpu 2/2 [2.67 (base 0.083) / 2.17 (base 0.083)]
+cgroup_throttle    PASS  cgroup.max_throttled_pct 2/2 [100 (base 0) / 100 (base 0)]
+memory_oom         PASS  cgroup.oom_kill 2/2 [383 (base 0) / 310 (base 0)]; memory.oom_kill 2/2 [383 (base 0) / 310 (base 0)]; kmsg.kernel_warnings 2/2 [298 (base 0) / 323 (base 0)]
+memory_pressure    PASS  cgroup.max_memory_pressure_pct 2/2 [91.7 (base 0) / 81.2 (base 0)]
+disk_saturation    PASS  disk.busiest_util_pct 2/2 [99.7 (base 0.4) / 100 (base 0.2)]; disk.busiest_avg_queue 2/2 [104 (base 0.008) / 98.4 (base 0.003)]
+tcp_loss           PASS  netstat.tcp_retrans_segs_per_s 2/2 [81.2 (base 0) / 61.7 (base 0)]; socket.retransmitting_sockets 0/2 [2 (base 0) / 2 (base 0)]
+close_wait_leak    PASS  socket.close_wait 2/2 [300 (base 0) / 300 (base 0)]
+listen_overflow    PASS  netstat.listen_overflows 2/2 [6.29e+03 (base 0) / 6.29e+03 (base 0)]; socket.listen_queue_full 2/2 [1 (base 0) / 1 (base 0)]
+fork_storm         PASS  cgroup.max_pids_pct 2/2 [99.8 (base 0.722) / 99.8 (base 0.711)]; sched.forks_per_s 0/2 [4.08 (base 2.5) / 2.26 (base 2.5)]; process.process_count 2/2 [431 (base 32) / 431 (base 32)]
+dentry_bloat       PASS  slab.top_cache_growth_mb 2/2 [706 (base 0) / 238 (base 0)]; memory.slab_growth_mb 2/2 [750 (base 0) / 252 (base 0)]
+no_fault           PASS  
+
+== B. component x scenario: indicators fired (all reps / any rep). * = component holds an expected indicator
+                      process     socket      sched     memory       slab       disk    netstat     cgroup       kmsg interrupts     limits
+cpu_saturation             -          -        3/3*         -          -          -          -        1/1          -          -          - 
+cgroup_throttle            -          -        1/2          -          -          -        0/1        2/2*         -          -          - 
+memory_oom                 -          -          -        1/1*         -          -          -        2/2*       1/1*         -          - 
+memory_pressure            -          -          -          -          -          -          -        1/1*         -          -          - 
+disk_saturation            -          -        1/1          -          -        2/2*         -          -          -        1/1          - 
+tcp_loss                   -          -*         -          -          -          -        2/2*         -          -          -          - 
+close_wait_leak            -        1/1*         -          -          -          -          -          -          -          -          - 
+listen_overflow            -        2/2*         -          -          -          -        3/3*         -          -          -          - 
+fork_storm               1/1*         -          -*         -          -          -          -        1/1*         -          -          - 
+dentry_bloat               -          -          -        1/1*       1/1*         -          -          -          -          -          - 
+no_fault                   -          -          -          -          -          -        0/1          -          -          -          - 
+
+== C. unexpected indicators that fired in every rep (secondary effects or noise)
+cpu_saturation     cgroup.max_cpu_pressure_pct
+cgroup_throttle    cgroup.max_cpu_pressure_pct, sched.runqueue_wait_ms_per_s_per_cpu
+memory_oom         cgroup.memory_max_events
+memory_pressure    -
+disk_saturation    interrupts.busiest_irq_per_s, sched.ctxsw_per_s
+tcp_loss           netstat.tcp_timeouts_per_s
+close_wait_leak    -
+listen_overflow    netstat.tcp_retrans_segs_per_s, netstat.tcp_timeouts_per_s, socket.retransmitting_sockets
+fork_storm         -
+dentry_bloat       -
+no_fault           -
+
+== D. per component: scenarios where it named the cause (an expected indicator fired in every rep)
+process     fork_storm
+socket      close_wait_leak, listen_overflow
+sched       cpu_saturation
+memory      memory_oom, dentry_bloat
+slab        dentry_bloat
+disk        disk_saturation
+netstat     tcp_loss, listen_overflow
+cgroup      cgroup_throttle, memory_oom, memory_pressure, fork_storm
+kmsg        memory_oom
+interrupts  -
+limits      -
+
+== E. details (kmsg lines / slab cache)
+memory_oom         Memory cgroup out of memory: Killed process 395725 (stress-ng-vm) total-vm:214492kB, anon-rss:138848kB, file-rss:896kB, shmem-rss:0kB, UID:0 pgtables:360kB oom_score_adj:1000 | stress-ng-vm invoked oo
+dentry_bloat       dentry
+memory_oom         Memory cgroup out of memory: Killed process 401399 (stress-ng-vm) total-vm:214492kB, anon-rss:136928kB, file-rss:896kB, shmem-rss:0kB, UID:0 pgtables:348kB oom_score_adj:1000 | stress-ng-vm invoked oo

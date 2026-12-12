@@ -1,0 +1,22 @@
+== socket table at random instants vs independent ground truth (TIME_WAIT/NEW_SYN_RECV minisockets excluded)
+   score = matching (socket, state) / union of both tables
+every2s,rep1   points  74  events 176715  keyframe only: median 0.9966 min 0.0059  | keyframe+events: median 1.0000 min 0.9882
+every2s,rep2   points  81  events 176785  keyframe only: median 0.9966 min 0.0204  | keyframe+events: median 1.0000 min 0.9864
+every5s,rep1   points  81  events 176463  keyframe only: median 0.9913 min 0.9770  | keyframe+events: median 1.0000 min 0.9919
+every5s,rep2   points  80  events 177094  keyframe only: median 0.9917 min 0.9785  | keyframe+events: median 1.0000 min 0.9930
+
+== by keyframe age bucket (all reps pooled): mean score, mean wrong rows
+every2s   age    0-500  ms  n= 48  keyframe only 0.9989 (   2.6 wrong)  | +events 0.9999 (  0.3 wrong)  truth ~2466 sockets
+every2s   age  500-1000 ms  n= 47  keyframe only 0.9552 (  37.3 wrong)  | +events 0.9990 (  1.5 wrong)  truth ~2381 sockets
+every2s   age 1000-2000 ms  n= 60  keyframe only 0.9772 (  47.8 wrong)  | +events 0.9990 (  2.3 wrong)  truth ~2327 sockets
+every5s   age    0-500  ms  n= 23  keyframe only 0.9990 (   2.5 wrong)  | +events 0.9999 (  0.3 wrong)  truth ~2508 sockets
+every5s   age  500-1000 ms  n= 27  keyframe only 0.9969 (   8.1 wrong)  | +events 0.9997 (  0.7 wrong)  truth ~2593 sockets
+every5s   age 1000-2000 ms  n= 30  keyframe only 0.9935 (  15.2 wrong)  | +events 0.9996 (  1.0 wrong)  truth ~2357 sockets
+every5s   age 2000-3500 ms  n= 41  keyframe only 0.9882 (  28.0 wrong)  | +events 0.9982 (  4.3 wrong)  truth ~2388 sockets
+every5s   age 3500-6000 ms  n= 40  keyframe only 0.9820 (  42.5 wrong)  | +events 0.9992 (  1.8 wrong)  truth ~2375 sockets
+
+== per-incident self-check (state-summary.json recon_check)
+2-1    match_rate 0.9992 compared 2713 only_recon 2 only_kf 0 state_diff 0 gap 0.92 ms base_age 630 ms events 1260 sampled_out 0 lost 0
+2-2    match_rate 0.9992 compared 2713 only_recon 2 only_kf 0 state_diff 0 gap 0.86 ms base_age 631 ms events 1285 sampled_out 0 lost 0
+5-1    match_rate 0.9988 compared 2715 only_recon 3 only_kf 0 state_diff 0 gap 0.93 ms base_age 2626 ms events 5542 sampled_out 0 lost 0
+5-2    match_rate 0.9937 compared 2728 only_recon 17 only_kf 0 state_diff 0 gap 0.91 ms base_age 2608 ms events 5646 sampled_out 0 lost 0

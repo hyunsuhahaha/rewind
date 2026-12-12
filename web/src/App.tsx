@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { fmtBytes, fmtNum, fmtUs, fmtWallShort as fmtWall, fmtWhen, getJSON, postJSON } from "./api";
 import { EventLanes, HistCompare, SignalLanes, type Lane } from "./charts";
+import { StatePanel } from "./StatePanel";
+import { AgentControl, Fleet } from "./Console";
 import type { Analysis, Candidate, Detail, EventRow, Evidence, Sample, Summary, Timeline } from "./types";
 
 const TYPE_META: Record<string, { label: string; color: string }> = {
@@ -23,6 +25,12 @@ function useHash(): string {
 export default function App() {
   const hash = useHash();
   const m = hash.match(/^#\/incident\/([0-9a-f-]{36})/);
+  // the same bundle serves the agent dashboard and the fleet console
+  const [fleet, setFleet] = useState<boolean | null>(null);
+  useEffect(() => {
+    fetch("/api/fleet").then((r) => setFleet(r.ok && (r.headers.get("content-type") ?? "").includes("json"))).catch(() => setFleet(false));
+  }, []);
+  if (fleet === null) return null;
   return (
     <div className="app">
       <header className="top">
@@ -35,12 +43,22 @@ export default function App() {
           </span>
           <span className="brand-text">
             <span className="brand-word">REWIND</span>
-            <span className="brand-sub">infrastructure flight recorder</span>
+            <span className="brand-sub">{fleet ? "fleet console" : "infrastructure flight recorder"}</span>
           </span>
         </a>
-        <LiveStatus />
+        {!fleet && (
+          <nav className="topnav">
+            <a href="#/" className={!m && hash !== "#/control" ? "active" : ""}>
+              Incidents
+            </a>
+            <a href="#/control" className={hash === "#/control" ? "active" : ""}>
+              Controls
+            </a>
+          </nav>
+        )}
+        {!fleet && <LiveStatus />}
       </header>
-      <main>{m ? <IncidentView id={m[1]} /> : <IncidentList />}</main>
+      <main>{fleet ? <Fleet /> : m ? <IncidentView id={m[1]} /> : hash === "#/control" ? <AgentControl /> : <IncidentList />}</main>
     </div>
   );
 }
@@ -501,6 +519,8 @@ function IncidentView({ id }: { id: string }) {
           {tab === "network" && <NetTab a={a} />}
         </div>
       )}
+
+      <StatePanel id={id} t0={m.trigger.ts_mono_ns} summary={d.state_summary} />
 
       {a && (
         <div className="cols">

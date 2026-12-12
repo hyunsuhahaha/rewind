@@ -13,6 +13,8 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
@@ -26,6 +28,7 @@ import (
 	"rewind/internal/api"
 	"rewind/internal/bundle"
 	"rewind/internal/capture"
+	"rewind/internal/console"
 	"rewind/internal/event"
 	"rewind/internal/kbpf"
 	"rewind/internal/rolling"
@@ -43,6 +46,8 @@ func main() {
 		os.Exit(agent(os.Args[2:], log))
 	case "serve":
 		os.Exit(serve(os.Args[2:], log))
+	case "console":
+		os.Exit(consoleCmd(os.Args[2:], log))
 	case "analyze":
 		os.Exit(analyzeCmd(os.Args[2:]))
 	case "verify":
@@ -57,7 +62,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: rewind {check|agent|serve|analyze|verify|version} [flags]")
+	fmt.Fprintln(os.Stderr, "usage: rewind {check|agent|serve|console|analyze|verify|version} [flags]")
 	os.Exit(2)
 }
 
@@ -65,6 +70,7 @@ func agent(args []string, log *slog.Logger) int {
 	fs := flag.NewFlagSet("agent", flag.ExitOnError)
 	dir := fs.String("bundle-dir", "/var/lib/rewind/bundles", "incident bundle directory")
 	listen := fs.String("listen", "127.0.0.1:9090", "API / metrics / dashboard listen address")
+	tokenFile := fs.String("control-token-file", "", "file holding the bearer token required to change controls or trigger; without it only loopback clients may")
 	policyPath := fs.String("policy", "", "capture policy JSON (defaults built in)")
 	ringMB := fs.Int("ringbuf-mb", 8, "BPF ring buffer size (MiB, power of two)")
 	schedBackend := fs.String("sched-backend", "auto", "wait-start storage for sched hooks: auto|tls (task storage, kernel>=6.2)|lru")
@@ -79,6 +85,13 @@ func agent(args []string, log *slog.Logger) int {
 	dump := fs.String("continuous-dump", "", "BASELINE MODE: record every event continuously to this .jsonl.gz (no incidents)")
 	noAuto := fs.Bool("no-auto-trigger", false, "disable automatic triggers (manual only)")
 	printPolicy := fs.Bool("print-policy", false, "print the effective policy and exit")
+	kfOn := fs.Bool("keyframes", true, "record state keyframes (process + TCP socket tables)")
+	kfMethod := fs.String("keyframe-method", "auto", "keyframe collection: auto|iter|procfs")
+	kfEvery := fs.Int("keyframe-every", 2, "keyframe every N seconds in normal mode (0 = only at triggers)")
+	kfEveryCap := fs.Int("keyframe-every-capture", 1, "keyframe every N seconds while capturing")
+	kfMB := fs.Int("keyframe-mb", 32, "memory budget for keyframes (MiB)")
+	kfDelta := fs.Bool("keyframe-delta", true, "store keyframes in bundles as row-level deltas")
+	kfMemDelta := fs.Bool("keyframe-mem-delta", true, "hold keyframe history in memory as row-level deltas")
 	_ = fs.Parse(args)
 
 	pol, err := capture.LoadPolicy(*policyPath)
@@ -106,14 +119,24 @@ func agent(args []string, log *slog.Logger) int {
 		return 1
 	}
 	rec, err := capture.New(capture.Config{AgentVersion: version, Policy: pol, Rolling: rc, Limits: lim,
-		RingBufBytes: uint32(*ringMB) << 20, SchedBackend: *schedBackend, ContinuousDump: *dump, DisableTriggers: *noAuto}, log)
+		RingBufBytes: uint32(*ringMB) << 20, SchedBackend: *schedBackend, ContinuousDump: *dump, DisableTriggers: *noAuto,
+		Keyframes: capture.KeyframeConfig{Enabled: *kfOn && *dump == "", Method: *kfMethod, EveryNormal: *kfEvery, EveryCapture: *kfEveryCap,
+			MaxBytes: *kfMB << 20, Delta: *kfDelta, MemDelta: *kfMemDelta}}, log)
 	if err != nil {
 		log.Error("start recorder", "err", err)
 		return 1
 	}
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(rec.Collector(), collectors.NewGoCollector())
-	srv := (&api.Server{Root: *dir, Live: rec, Registry: reg, Log: log}).Serve(*listen)
+	token, err := readToken(*tokenFile)
+	if err != nil {
+		log.Error("control token", "err", err)
+		return 1
+	}
+	if token == "" && !isLoopbackListen(*listen) {
+		log.Warn("listening beyond loopback without --control-token-file: remote clients can read but not change controls", "listen", *listen)
+	}
+	srv := (&api.Server{Root: *dir, Live: rec, Registry: reg, Log: log, Token: token}).Serve(*listen)
 	log.Info("rewind agent running", "listen", *listen, "bundles", *dir, "policy", pol.Version, "trigger_policy", pol.Trigger.Version(), "continuous", *dump != "")
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -217,4 +240,84 @@ func check() int {
 		return 0
 	}
 	return 1
+}
+
+func readToken(path string) (string, error) {
+	if path == "" {
+		return "", nil
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	if st.Mode().Perm()&0o077 != 0 {
+		return "", fmt.Errorf("%s is readable by group/others (mode %v): chmod 600 it", path, st.Mode().Perm())
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	t := strings.TrimSpace(string(b))
+	if len(t) < 16 {
+		return "", fmt.Errorf("token in %s is shorter than 16 characters", path)
+	}
+	return t, nil
+}
+
+func isLoopbackListen(addr string) bool {
+	h, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if h == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
+type multiFlag []string
+
+func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
+func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
+
+// consoleCmd runs the fleet console: no root, no BPF; it only talks to agents' APIs.
+func consoleCmd(args []string, log *slog.Logger) int {
+	fs := flag.NewFlagSet("console", flag.ExitOnError)
+	var agents multiFlag
+	fs.Var(&agents, "agent", "managed agent as name=http://host:port[,token-file] (repeatable)")
+	listen := fs.String("listen", "127.0.0.1:9092", "console listen address")
+	tokenFile := fs.String("token-file", "", "bearer token required for console changes (else loopback only)")
+	dir := fs.String("audit-dir", "/var/lib/rewind/console", "console audit log directory")
+	_ = fs.Parse(args)
+	if len(agents) == 0 {
+		log.Error("at least one --agent is required")
+		return 2
+	}
+	c := &console.Console{Dir: *dir, Log: log}
+	for _, s := range agents {
+		a, err := console.ParseAgent(s)
+		if err != nil {
+			log.Error("agent", "err", err)
+			return 2
+		}
+		c.Agents = append(c.Agents, a)
+	}
+	token, err := readToken(*tokenFile)
+	if err != nil {
+		log.Error("token", "err", err)
+		return 1
+	}
+	c.Token = token
+	srv := &http.Server{Addr: *listen, Handler: api.SecHeaders(c.Handler(api.UI())), ReadHeaderTimeout: 5 * time.Second}
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Error("console listen", "err", err)
+		}
+	}()
+	log.Info("rewind console running", "listen", *listen, "agents", len(c.Agents))
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	<-ctx.Done()
+	return boolToCode(srv.Close() != nil)
 }

@@ -337,3 +337,25 @@ func ComputeScope(trigType string, iterate func(fn func(r event.Record))) Scope 
 	}
 	return sc
 }
+
+// SetRule changes a rule at runtime (operator console). A disabled rule keeps
+// its learned baseline but does not learn while disabled; on re-enable it is
+// re-armed with its consecutive counters reset so stale counts cannot fire it.
+// A threshold <= 0 leaves the threshold unchanged.
+func (e *Engine) SetRule(name string, enabled bool, threshold float64) error {
+	for i := range e.policy.Rules {
+		if e.policy.Rules[i].Name != name {
+			continue
+		}
+		r := &e.policy.Rules[i]
+		if enabled && !r.Enabled {
+			e.state[i].armed, e.state[i].above, e.state[i].below = true, 0, 0
+		}
+		r.Enabled = enabled
+		if threshold > 0 {
+			r.Threshold = threshold
+		}
+		return nil
+	}
+	return fmt.Errorf("unknown trigger rule %q", name)
+}

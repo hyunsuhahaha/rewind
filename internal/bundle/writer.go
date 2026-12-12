@@ -17,6 +17,7 @@ import (
 	"rewind/internal/event"
 	"rewind/internal/rolling"
 	"rewind/internal/sampler"
+	"rewind/internal/snapshot"
 	"rewind/internal/sysinfo"
 	"rewind/internal/trigger"
 )
@@ -51,6 +52,10 @@ type Input struct {
 	Policy       any
 	CaptureStats any
 	Loss         Loss
+	// State keyframes overlapping the incident (the last one before the
+	// pre window is included as the reconstruction base).
+	Keyframes     []*snapshot.Keyframe
+	KeyframeDelta bool // encode keyframes as row-level deltas after the first
 }
 
 // AnalyzeFunc runs the investigation engine over a written (unpublished) bundle dir.
@@ -147,7 +152,25 @@ func Write(lim Limits, in Input, analyze AnalyzeFunc) (dir string, m Manifest, e
 		return fail(err)
 	}
 	m.Files = []FileEntry{preFE, postFE}
-	for _, n := range []string{"metrics.json", "capture-stats.json"} {
+	names := []string{"metrics.json", "capture-stats.json"}
+	if len(in.Keyframes) > 0 {
+		if err := writeKeyframes(filepath.Join(tmp, "state-keyframes.jsonl.gz"), in.Keyframes, in.KeyframeDelta); err != nil {
+			return fail(fmt.Errorf("write keyframes: %w", err))
+		}
+		evs := sockEvents(preRecs, postRecs)
+		so, lost := in.Loss.KernelSampledOut["tcp_state"], in.Loss.KernelLost["tcp_state"]
+		sum := snapshot.Summarize(in.Keyframes, evs, in.Trigger.TsMonoNs, so, lost)
+		if err := writeJSON(filepath.Join(tmp, "state-summary.json"), sum); err != nil {
+			return fail(err)
+		}
+		fe, err := fileEntry(filepath.Join(tmp, "state-keyframes.jsonl.gz"))
+		if err != nil {
+			return fail(err)
+		}
+		m.Files = append(m.Files, fe)
+		names = append(names, "state-summary.json")
+	}
+	for _, n := range names {
 		fe, err := fileEntry(filepath.Join(tmp, n))
 		if err != nil {
 			return fail(err)
@@ -367,5 +390,44 @@ func RecoverPartial(dir string) []string {
 			out = append(out, dst)
 		}
 	}
+	return out
+}
+
+func writeKeyframes(path string, kfs []*snapshot.Keyframe, delta bool) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640)
+	if err != nil {
+		return err
+	}
+	gz, _ := gzip.NewWriterLevel(f, gzip.BestSpeed)
+	bw := bufio.NewWriterSize(gz, 256<<10)
+	err = snapshot.Encode(bw, kfs, delta)
+	if e := bw.Flush(); err == nil {
+		err = e
+	}
+	if e := gz.Close(); err == nil {
+		err = e
+	}
+	if e := f.Sync(); err == nil {
+		err = e
+	}
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	return err
+}
+
+// sockEvents extracts TCP state transitions (time-ordered) for reconstruction.
+func sockEvents(sets ...[]event.Record) []snapshot.SockEvent {
+	var out []snapshot.SockEvent
+	for _, recs := range sets {
+		for _, r := range recs {
+			if r.Type() != event.TypeTCPState {
+				continue
+			}
+			out = append(out, snapshot.SockEvent{Ts: r.Ts(), Sk: r.SkAddr(), Family: r.Family(),
+				Src: r.SAddrIP(), SPort: r.SPort(), Dst: r.DAddrIP(), DPort: r.DPort(), Old: r.TCPState(), New: r.TCPNewSt()})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Ts < out[j].Ts })
 	return out
 }

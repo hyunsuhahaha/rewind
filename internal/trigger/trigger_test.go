@@ -119,3 +119,24 @@ func TestCeilingAndInsensitive(t *testing.T) {
 		t.Fatal("rule should be reported insensitive")
 	}
 }
+
+func TestSetRuleDisableAndRearm(t *testing.T) {
+	e := NewEngine(DefaultPolicy())
+	if err := e.SetRule("cpu_psi", false, 0); err != nil {
+		t.Fatal(err)
+	}
+	if e.Policy().Rules[0].Enabled {
+		t.Fatal("rule still enabled")
+	}
+	e.state[0].above, e.state[0].armed = 3, false
+	if err := e.SetRule("cpu_psi", true, 70); err != nil {
+		t.Fatal(err)
+	}
+	r := e.Policy().Rules[0]
+	if !r.Enabled || r.Threshold != 70 || e.state[0].above != 0 || !e.state[0].armed {
+		t.Fatalf("not re-armed: %+v %+v", r, e.state[0])
+	}
+	if e.SetRule("nope", true, 0) == nil {
+		t.Fatal("unknown rule accepted")
+	}
+}

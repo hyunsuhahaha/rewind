@@ -176,6 +176,7 @@ export interface Detail {
   analysis?: Analysis;
   metrics?: { note: string; samples: Sample[] | null };
   late_signals: Trigger[] | null;
+  state_summary?: StateSummary;
 }
 
 export interface EventRow {
@@ -219,4 +220,108 @@ export interface Timeline {
   freeze_mono_ns: number;
   buckets: TimelineBucket[];
   totals: Record<string, number>;
+}
+
+export interface SockRow {
+  sk?: number;
+  family: number;
+  state: number;
+  src: string;
+  sport: number;
+  dst: string;
+  dport: number;
+  send_q: number;
+  recv_q: number;
+  srtt_us?: number;
+  total_retrans?: number;
+  cwnd?: number;
+  uid: number;
+  full: boolean;
+  source?: string;
+}
+
+export interface ProcRate {
+  pid: number;
+  comm: string;
+  state: string;
+  cores: number;
+  rss_bytes: number;
+  threads: number;
+  running_threads: number;
+  d_threads: number;
+}
+
+export interface StateView {
+  seq: number;
+  reason: string;
+  ts_mono_ns: number;
+  read_skew_ns: number;
+  rate_window_ns: number;
+  processes: number;
+  threads: number;
+  running_threads: number;
+  d_threads: number;
+  zombies: number;
+  rss_bytes_total: number;
+  sockets: number;
+  socket_states: Record<string, number>;
+  top_cpu: ProcRate[] | null;
+  top_rss: ProcRate[] | null;
+  listen_backlog: SockRow[] | null;
+}
+
+export interface ReconInfo {
+  at_mono_ns: number;
+  base_keyframe_seq: number;
+  base_age_ns: number;
+  events_applied: number;
+  sockets_added_by_events: number;
+  sockets_removed_by_events: number;
+  sockets_changed_by_events: number;
+}
+
+export interface StateResp {
+  at_mono_ns: number;
+  keyframes: { seq: number; ts_mono_ns: number; reason: string; read_skew_ns: number; processes: number; sockets: number }[];
+  event_coverage_from_mono_ns: number;
+  tcp_state_events: number;
+  recon: ReconInfo;
+  coverage: string;
+  sockets: { total: number; states: Record<string, number>; rows: SockRow[]; truncated: boolean };
+  processes: StateView | null;
+}
+
+export interface ReconCheck extends ReconInfo {
+  compared_keyframe_seq: number;
+  keyframe_after_trigger_ns: number;
+  compared_sockets: number;
+  match: number;
+  only_reconstructed: number;
+  only_keyframe: number;
+  state_diff: number;
+  excluded_minisockets: number;
+  match_rate: number;
+  note: string;
+}
+
+export interface Indicator {
+  component: string;
+  name: string;
+  unit: string;
+  value: number;
+  baseline: number;
+  fired: boolean;
+  detail?: string;
+}
+
+export interface StateSummary {
+  changes?: Indicator[];
+  baseline_end_mono_ns?: number;
+  method: string;
+  keyframes: number;
+  median_interval_ns: number;
+  max_read_skew_ns: number;
+  recon_check?: ReconCheck;
+  new_processes: ProcRate[] | null;
+  gone_processes: ProcRate[] | null;
 }

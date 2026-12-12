@@ -1,0 +1,14 @@
+[00:21:04] host: 6.6.87.2-microsoft-standard-WSL2, 12 vCPU, tcp_ehash=
+[00:21:05] tasks: +0 processes (total 33)
+[00:21:11] tasks: +500 processes (total 530)
+[00:21:16] sockets: +0 connections (tcp sockets 14)
+[00:21:22] sockets: +500 connections (tcp sockets 1013)
+[00:21:32] host: 6.6.87.2-microsoft-standard-WSL2, 12 vCPU, tcp_ehash=
+[00:21:33] tasks: +0 processes (total 32)
+[00:21:49] tasks: +1000 processes (total 1029)
+[00:22:16] tasks: +2500 processes (total 2529)
+[00:22:56] tasks: +5000 processes (total 5029)
+[00:23:45] sockets: +0 connections (tcp sockets 11)
+[00:24:04] sockets: +1000 connections (tcp sockets 2012)
+[00:24:27] sockets: +5000 connections (tcp sockets 11012)
+[00:25:12] sockets: +10000 connections (tcp sockets 26012)

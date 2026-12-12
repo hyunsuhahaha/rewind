@@ -1,0 +1,15 @@
+[00:29:52] node: 2534 processes, 10017 tcp sockets
+[00:29:52] A. agent cost per keyframe interval (3 reps x 40s)
+[00:30:42]   off rep 1: cores=0.0287 rss=32188kB
+[00:31:33]   every1 rep 1: cores=0.0232 rss=158388kB
+[00:32:23]   every2 rep 1: cores=0.0155 rss=115816kB
+[00:33:13]   every5 rep 1: cores=0.0095 rss=98332kB
+[00:34:03]   every5 rep 2: cores=0.009 rss=98316kB
+[00:34:53]   every2 rep 2: cores=0.0147 rss=117992kB
+[00:35:44]   every1 rep 2: cores=0.0227 rss=157876kB
+[00:36:34]   off rep 2: cores=0.029 rss=31912kB
+[00:37:24]   off rep 3: cores=0.0287 rss=31884kB
+[00:38:14]   every1 rep 3: cores=0.0225 rss=143420kB
+[00:39:04]   every2 rep 3: cores=0.0147 rss=116756kB
+[00:39:54]   every5 rep 3: cores=0.0097 rss=96264kB
+[00:39:54] B. storage encoding (30 keyframes at 1 s)

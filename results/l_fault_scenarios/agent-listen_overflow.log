@@ -1,0 +1,9 @@
+time=2026-12-13T02:21:35.755+09:00 level=INFO msg="rewind agent running" listen=127.0.0.1:9497 bundles=/var/lib/rewind-l policy=capture-v1 trigger_policy=trig-9811ce2f continuous=false
+time=2026-12-13T02:21:35.903+09:00 level=INFO msg="controls changed" version=1 actor=experiment-l reason="evaluate every component" changes="[component interrupts: trigger → keyframe component limits: trigger → keyframe component slab: trigger → keyframe]"
+time=2026-12-13T02:22:25.984+09:00 level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-13T02:22:25.984+09:00 level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-13T02:22:25.984+09:00 level=INFO msg="incident started" id=81c308bb-b37f-4f88-97e9-1624b077932d trigger=manual pre_events=6695 pre_seconds=50.179348377 category=manual
+time=2026-12-13T02:22:25.984+09:00 level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-13T02:22:32.791+09:00 level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-13T02:22:32.983+09:00 level=INFO msg="incident persisted" id=81c308bb-b37f-4f88-97e9-1624b077932d state=persisted dir=/var/lib/rewind-l/incident-81c308bb-b37f-4f88-97e9-1624b077932d bytes=908822 seconds=0.189566139 err=<nil>
+time=2026-12-13T02:22:32.983+09:00 level=INFO msg=state from=PERSISTING to=COOLDOWN

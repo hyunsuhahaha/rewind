@@ -1,0 +1,5 @@
+== keyframe history in memory: full vs delta (median [min-max] over reps)
+every 1s full : cores 0.0492 [0.0480-0.0497]  rss max 184 MB [182-187]  store 30.5 MB (+2.8 current)  keyframes 11 = 11 s of history  evicted 58
+every 1s delta: cores 0.0555 [0.0547-0.0563]  rss max 146 MB [144-149]  store 5.3 MB (+2.8 current)  keyframes 69 = 69 s of history  evicted 0
+every 2s full : cores 0.0373 [0.0365-0.0382]  rss max 169 MB [168-173]  store 31.1 MB (+2.8 current)  keyframes 11 = 22 s of history  evicted 23
+every 2s delta: cores 0.0383 [0.0382-0.0387]  rss max 136 MB [133-136]  store 5.3 MB (+2.7 current)  keyframes 34 = 68 s of history  evicted 0

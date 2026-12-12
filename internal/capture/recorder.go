@@ -29,6 +29,7 @@ import (
 	"rewind/internal/kbpf"
 	"rewind/internal/rolling"
 	"rewind/internal/sampler"
+	"rewind/internal/snapshot"
 	"rewind/internal/sysinfo"
 	"rewind/internal/trigger"
 )
@@ -57,6 +58,19 @@ type Config struct {
 	ContinuousDump string
 	// DisableTriggers turns off automatic triggers (manual only).
 	DisableTriggers bool
+	Keyframes       KeyframeConfig
+}
+
+// KeyframeConfig controls state keyframes (process + TCP socket tables).
+// Defaults are chosen by experiments H and I (docs/state-snapshot.md).
+type KeyframeConfig struct {
+	Enabled bool
+	Method  string // auto | iter | procfs
+	// Every Nth sampler tick (1 s) in Normal mode, and while capturing.
+	EveryNormal, EveryCapture int
+	MaxBytes                  int
+	Delta                     bool // bundle encoding
+	MemDelta                  bool // in-memory history as row-level deltas
 }
 
 type Adaptation struct {
@@ -147,6 +161,31 @@ type Recorder struct {
 	persistDone chan persistResult
 	dumpCh      chan []byte
 	dumpWG      sync.WaitGroup
+
+	kfStore    *snapshot.Store
+	kfCol      snapshot.Collector
+	kfIter     *snapshot.Iter
+	kfMethod   string
+	kfNote     string
+	kfLast     *snapshot.Keyframe // taken this tick; feeds the sampler
+	kfLastCost atomic.Value       // keyframeCost
+	kfTaken    atomic.Uint64
+	kfMu       sync.Mutex // collectors reuse read buffers: one keyframe at a time
+	kfOn       bool       // operator switch (guarded by kfMu)
+	compModes  map[string]string
+	comps      map[string]snapshot.Component
+
+	ctl    Controls // guarded by mu; written only by the Run goroutine
+	ctlLog *controlLog
+	ctlCh  chan controlReq
+}
+
+type keyframeCost struct {
+	WallUs  float64 `json:"wall_us"`
+	SkewUs  float64 `json:"read_skew_us"`
+	Procs   int     `json:"processes"`
+	Sockets int     `json:"sockets"`
+	Reason  string  `json:"reason"`
 }
 
 func New(cfg Config, log *slog.Logger) (*Recorder, error) {
@@ -185,8 +224,64 @@ func New(cfg Config, log *slog.Logger) (*Recorder, error) {
 	if rec := bundle.RecoverPartial(cfg.Limits.Dir); len(rec) > 0 {
 		log.Warn("marked partially written bundles as incomplete", "bundles", rec)
 	}
+	r.initKeyframes()
+	r.initControls()
 	r.startMono = event.MonoNow()
 	return r, nil
+}
+
+func (r *Recorder) initKeyframes() {
+	kc := r.cfg.Keyframes
+	if !kc.Enabled {
+		return
+	}
+	switch kc.Method {
+	case "procfs":
+		r.kfCol, r.kfMethod = snapshot.Fallback(), "procfs+sock_diag"
+	default:
+		it, err := snapshot.LoadIter()
+		if err == nil {
+			r.kfIter, r.kfCol, r.kfMethod = it, it, "bpf_iter"
+		} else if kc.Method == "iter" {
+			r.log.Error("state keyframes disabled: BPF iterators unavailable", "err", err)
+			return
+		} else {
+			r.kfCol, r.kfMethod, r.kfNote = snapshot.Fallback(), "procfs+sock_diag", "BPF iterators unavailable: "+err.Error()
+			r.log.Warn("state keyframes: falling back to procfs + sock_diag", "err", err)
+		}
+	}
+	// keep keyframes as long as events (plus one interval for the reconstruction base)
+	age := uint64(r.cfg.Rolling.Retention) + uint64(max(kc.EveryNormal, 1))*uint64(time.Second)
+	r.kfStore = snapshot.NewStore(age, kc.MaxBytes)
+	r.kfStore.Delta = kc.MemDelta
+	r.smp.ProcSource = func(buf []sysinfo.ProcCPU) []sysinfo.ProcCPU {
+		if r.kfLast == nil {
+			return sysinfo.ScanProcs(buf)
+		}
+		buf = buf[:0]
+		for _, p := range r.kfLast.Processes {
+			buf = append(buf, sysinfo.ProcCPU{PID: int(p.PID), Comm: p.Comm, Ticks: p.CPUNs / 1e7, StartTime: p.StartNs / 1e7})
+		}
+		return buf
+	}
+}
+
+// takeKeyframe reads one keyframe and stores it. Called from the Run goroutine
+// without r.mu held (it is the only writer of r.state and r.kfLast).
+func (r *Recorder) takeKeyframe(reason string) *snapshot.Keyframe {
+	r.kfMu.Lock()
+	t0 := time.Now()
+	k := snapshot.Take(r.kfCol, r.kfMethod, reason)
+	r.collectComponents(k)
+	r.kfStore.Add(k)
+	r.kfMu.Unlock()
+	r.kfTaken.Add(1)
+	r.kfLastCost.Store(keyframeCost{WallUs: float64(time.Since(t0).Microseconds()), SkewUs: float64(k.SkewNs()) / 1e3,
+		Procs: len(k.Processes), Sockets: len(k.Sockets), Reason: reason})
+	if k.Error != "" {
+		r.log.Warn("keyframe partially failed", "err", k.Error)
+	}
+	return k
 }
 
 func countCPUs(s string) int {
@@ -268,10 +363,22 @@ func (r *Recorder) Run(ctx context.Context) error {
 			readerWG.Wait()
 			r.stopDump()
 			r.k.Close()
+			r.kfMu.Lock()
+			if r.kfIter != nil {
+				r.kfIter.Close()
+			}
+			for _, c := range r.comps {
+				if c.Close != nil {
+					c.Close()
+				}
+			}
+			r.kfMu.Unlock()
 			return nil
 		case <-tick.C:
 			n++
 			r.onTick(n)
+		case req := <-r.ctlCh:
+			r.handleControl(req)
 		case req := <-r.manualCh:
 			req.resp <- r.handleTrigger(r.trg.Manual(req.note))
 		case pr := <-r.persistDone:
@@ -310,10 +417,25 @@ func (r *Recorder) readLoop(rd *ringbuf.Reader) {
 }
 
 func (r *Recorder) onTick(n int) {
+	scan := r.state == Capturing || n%2 == 0
+	r.kfLast = nil
+	r.kfMu.Lock()
+	kfOn := r.kfOn
+	r.kfMu.Unlock()
+	if r.kfStore != nil && kfOn {
+		every := r.cfg.Keyframes.EveryNormal
+		if r.state == Capturing {
+			every = r.cfg.Keyframes.EveryCapture
+		}
+		if every > 0 && n%every == 0 {
+			r.kfLast = r.takeKeyframe("periodic")
+		}
+		// the sampler's per-process CPU table comes from keyframes: scan only on keyframe ticks
+		scan = r.kfLast != nil
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	mode, _ := r.modeConfig()
-	scan := r.state == Capturing || n%2 == 0
 	s, ok := r.smp.Tick(mode, scan)
 	now := event.MonoNow()
 	r.buf.Trim(now)
@@ -463,6 +585,13 @@ func (r *Recorder) startIncident(t trigger.Trigger) {
 	if err := r.applyConfig(); err != nil {
 		r.log.Error("apply incident config", "err", err)
 	}
+	r.kfMu.Lock()
+	kfOn := r.kfOn
+	r.kfMu.Unlock()
+	if r.kfStore != nil && kfOn {
+		// state right after the trigger; off the lock-holding path
+		go func() { r.takeKeyframe("trigger") }()
+	}
 	r.log.Info("incident started", "id", inc.id, "trigger", t.Type, "pre_events", snap.Events,
 		"pre_seconds", float64(snap.LastTs-snap.FirstTs)/1e9, "category", inc.category)
 }
@@ -559,8 +688,12 @@ func (r *Recorder) endCapture(reason string) {
 		ID: inc.id, DataOrigin: bundle.OriginLive, Node: r.node, AgentVersion: r.cfg.AgentVersion,
 		Trigger: inc.trig, Related: inc.related, Pre: inc.pre, Post: inc.post,
 		FreezeMono: inc.freezeMono, EndMono: end, EndReason: reason, Samples: samples,
-		Clock: r.clock.Snapshot(from, end+1), Policy: map[string]any{"capture": r.cfg.Policy, "category": inc.category, "kernel": kp},
+		Clock: r.clock.Snapshot(from, end+1), Policy: map[string]any{"capture": r.cfg.Policy, "category": inc.category, "kernel": kp, "controls": r.ctl.clone()},
 		CaptureStats: cs, Loss: loss,
+	}
+	if r.kfStore != nil {
+		in.Keyframes = r.kfStore.Window(from, end+1)
+		in.KeyframeDelta = r.cfg.Keyframes.Delta
 	}
 	lim := r.cfg.Limits
 	go func() {
@@ -713,6 +846,15 @@ type Status struct {
 	TriggerRules   []trigger.RuleStatus `json:"trigger_rules"`
 	SchedBackend   string            `json:"sched_backend"`
 	SchedBackendNote string          `json:"sched_backend_note,omitempty"`
+	Keyframes      *KeyframeStatus   `json:"keyframes,omitempty"`
+}
+
+type KeyframeStatus struct {
+	Method string              `json:"method"`
+	Note   string              `json:"note,omitempty"`
+	Taken  uint64              `json:"taken"`
+	Store  snapshot.StoreStats `json:"store"`
+	Last   any                 `json:"last,omitempty"`
 }
 
 func (r *Recorder) Status() Status {
@@ -731,6 +873,9 @@ func (r *Recorder) Status() Status {
 	}
 	if r.inc != nil {
 		s.IncidentID = r.inc.id
+	}
+	if r.kfStore != nil {
+		s.Keyframes = &KeyframeStatus{Method: r.kfMethod, Note: r.kfNote, Taken: r.kfTaken.Load(), Store: r.kfStore.Stats(now), Last: r.kfLastCost.Load()}
 	}
 	if ls, ok := r.smp.Last(); ok {
 		s.LastSample = &ls

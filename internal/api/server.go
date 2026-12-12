@@ -26,6 +26,7 @@ import (
 	"rewind/internal/capture"
 	"rewind/internal/event"
 	"rewind/internal/sampler"
+	"rewind/internal/snapshot"
 )
 
 //go:embed all:dist
@@ -42,6 +43,8 @@ type Server struct {
 	Live     Live // nil in serve-only mode
 	Registry *prometheus.Registry
 	Log      *slog.Logger
+	// Token, if set, is required (Bearer) for state-changing requests.
+	Token string
 
 	mu    sync.Mutex
 	cache map[string]any
@@ -52,21 +55,35 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/status", s.status)
 	mux.HandleFunc("POST /api/trigger", s.trigger)
+	mux.HandleFunc("GET /api/control", s.getControls)
+	mux.HandleFunc("PATCH /api/control", s.patchControls)
+	mux.HandleFunc("GET /api/control/history", s.controlHistory)
 	mux.HandleFunc("GET /api/samples", s.samples)
 	mux.HandleFunc("GET /api/incidents", s.list)
 	mux.HandleFunc("GET /api/incidents/{id}", s.detail)
 	mux.HandleFunc("GET /api/incidents/{id}/events", s.events)
 	mux.HandleFunc("GET /api/incidents/{id}/events/{phase}/{seq}", s.eventDetail)
 	mux.HandleFunc("GET /api/incidents/{id}/timeline", s.timeline)
+	mux.HandleFunc("GET /api/incidents/{id}/state", s.state)
 	mux.HandleFunc("GET /api/incidents/{id}/verify", s.verify)
 	mux.HandleFunc("POST /api/incidents/{id}/reanalyze", s.reanalyze)
 	mux.HandleFunc("GET /api/incidents/{id}/export", s.export)
 	if s.Registry != nil {
 		mux.Handle("GET /metrics", promhttp.HandlerFor(s.Registry, promhttp.HandlerOpts{}))
 	}
+	// unknown API paths must not fall through to the SPA (index.html, 200)
+	mux.HandleFunc("GET /api/", func(w http.ResponseWriter, r *http.Request) {
+		errJSON(w, http.StatusNotFound, "no such endpoint")
+	})
+	mux.Handle("GET /", UI())
+	return secHeaders(mux)
+}
+
+// UI serves the embedded dashboard (SPA: unknown paths get index.html).
+func UI() http.Handler {
 	sub, _ := fs.Sub(distFS, "dist")
 	files := http.FileServer(http.FS(sub))
-	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := strings.TrimPrefix(r.URL.Path, "/")
 		if p != "" {
 			if _, err := fs.Stat(sub, p); err == nil {
@@ -82,8 +99,10 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(b)
 	})
-	return secHeaders(mux)
 }
+
+// SecHeaders adds the dashboard's security headers.
+func SecHeaders(h http.Handler) http.Handler { return secHeaders(h) }
 
 func secHeaders(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -140,6 +159,9 @@ func (s *Server) trigger(w http.ResponseWriter, r *http.Request) {
 		errJSON(w, 409, "no live recorder")
 		return
 	}
+	if !s.mutationAllowed(w, r) {
+		return
+	}
 	var body struct {
 		Note string `json:"note"`
 	}
@@ -171,7 +193,7 @@ func (s *Server) detail(w http.ResponseWriter, r *http.Request) {
 		out["error"] = err.Error()
 	}
 	out["manifest"] = m
-	for _, f := range []string{"capture-stats", "analysis", "metrics"} {
+	for _, f := range []string{"capture-stats", "analysis", "metrics", "state-summary"} {
 		var v any
 		if bundle.ReadJSON(filepath.Join(d, f+".json"), &v) == nil {
 			out[strings.ReplaceAll(f, "-", "_")] = v
@@ -435,4 +457,89 @@ func (s *Server) Serve(addr string) *http.Server {
 		}
 	}()
 	return srv
+}
+
+type stateData struct {
+	kfs     []*snapshot.Keyframe
+	evs     []snapshot.SockEvent
+	evFirst uint64
+}
+
+// state rewinds the bundle's state to ?at=<mono ns> (default: the trigger):
+// sockets = nearest keyframe + tcp_state events, processes = nearest keyframe.
+func (s *Server) state(w http.ResponseWriter, r *http.Request) {
+	d, ok := s.dir(w, r)
+	if !ok {
+		return
+	}
+	key := "state:" + d
+	s.mu.Lock()
+	sd, _ := s.cache[key].(*stateData)
+	s.mu.Unlock()
+	if sd == nil {
+		kfs, err := bundle.ReadKeyframes(d)
+		if err != nil {
+			writeJSON(w, 404, map[string]string{"error": "no state keyframes in this bundle: " + err.Error()})
+			return
+		}
+		evs, first, err := bundle.ReadSockEvents(d)
+		if err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		sd = &stateData{kfs: kfs, evs: evs, evFirst: first}
+		s.mu.Lock()
+		s.cache[key] = sd
+		s.mu.Unlock()
+	}
+	at, _ := strconv.ParseUint(r.URL.Query().Get("at"), 10, 64)
+	if at == 0 {
+		if m, err := bundle.ReadManifest(d); err == nil {
+			at = m.Trigger.TsMonoNs
+		}
+	}
+	type kfRow struct {
+		Seq     uint64 `json:"seq"`
+		Ts      uint64 `json:"ts_mono_ns"`
+		Reason  string `json:"reason"`
+		SkewNs  uint64 `json:"read_skew_ns"`
+		Procs   int    `json:"processes"`
+		Sockets int    `json:"sockets"`
+	}
+	rows := make([]kfRow, 0, len(sd.kfs))
+	for _, k := range sd.kfs {
+		rows = append(rows, kfRow{k.Seq, k.Ts(), k.Reason, k.SkewNs(), len(k.Processes), len(k.Sockets)})
+	}
+	socks, info := snapshot.SocketsAt(sd.kfs, sd.evs, at)
+	states := map[string]int{}
+	for _, x := range socks {
+		states[snapshot.StateName(x.State)]++
+	}
+	sort.SliceStable(socks, func(i, j int) bool {
+		qi, qj := socks[i].SendQ+socks[i].RecvQ, socks[j].SendQ+socks[j].RecvQ
+		if qi != qj {
+			return qi > qj
+		}
+		return socks[i].State < socks[j].State
+	})
+	limit := 300
+	if len(socks) < limit {
+		limit = len(socks)
+	}
+	coverage := "complete"
+	if info.BaseSeq == 0 {
+		coverage = "no keyframe before this instant"
+	} else {
+		for _, k := range sd.kfs {
+			if k.Seq == info.BaseSeq && k.SockStart < sd.evFirst {
+				coverage = "events start after the base keyframe: changes between them are missing"
+			}
+		}
+	}
+	writeJSON(w, 200, map[string]any{
+		"at_mono_ns": at, "keyframes": rows, "event_coverage_from_mono_ns": sd.evFirst, "tcp_state_events": len(sd.evs),
+		"recon": info, "coverage": coverage,
+		"sockets": map[string]any{"total": len(socks), "states": states, "rows": socks[:limit], "truncated": len(socks) > limit},
+		"processes": snapshot.ViewAt(sd.kfs, at),
+	})
 }

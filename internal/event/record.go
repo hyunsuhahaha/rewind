@@ -62,6 +62,20 @@ func (r Record) TCPNewSt() uint8  { return r[102] }
 func (r Record) SAddr() string    { return ipString(r.Family(), r[64:80]) }
 func (r Record) DAddr() string    { return ipString(r.Family(), r[80:96]) }
 
+// SAddrIP / DAddrIP return parsed addresses (IPv4-mapped IPv6 unmapped).
+func (r Record) SAddrIP() netip.Addr { return ipAddr(r.Family(), r[64:80]) }
+func (r Record) DAddrIP() netip.Addr { return ipAddr(r.Family(), r[80:96]) }
+
+func ipAddr(family uint8, b []byte) netip.Addr {
+	switch family {
+	case 2:
+		return netip.AddrFrom4([4]byte(b[:4]))
+	case 10:
+		return netip.AddrFrom16([16]byte(b[:16])).Unmap()
+	}
+	return netip.Addr{}
+}
+
 func cstr(b []byte) string {
 	for i, c := range b {
 		if c == 0 {

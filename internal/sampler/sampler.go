@@ -101,10 +101,15 @@ type Sampler struct {
 
 	// Last full kernel stats (cumulative) for metrics export.
 	LastStats kbpf.Stats
+
+	// ProcSource supplies the per-process CPU table on scan ticks. Default:
+	// a /proc walk. The recorder replaces it with the latest state keyframe
+	// so processes are read once per tick, by the cheaper method.
+	ProcSource func(buf []sysinfo.ProcCPU) []sysinfo.ProcCPU
 }
 
 func New(k KernelReader, ncpu, keep int, clock *event.ClockMap) *Sampler {
-	return &Sampler{k: k, ncpu: ncpu, max: keep, clock: clock}
+	return &Sampler{k: k, ncpu: ncpu, max: keep, clock: clock, ProcSource: sysinfo.ScanProcs}
 }
 
 var psiRes = [3]string{"cpu", "io", "memory"}
@@ -176,7 +181,7 @@ func (s *Sampler) Tick(mode string, scanProcs bool) (Sample, bool) {
 	tcp, _ := sysinfo.ReadTCPCounters()
 	disks, _ := sysinfo.ReadDiskStats()
 	if scanProcs {
-		s.curProcs = sysinfo.ScanProcs(s.curProcs)
+		s.curProcs = s.ProcSource(s.curProcs)
 	}
 
 	defer func() {

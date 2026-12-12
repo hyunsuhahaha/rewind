@@ -1,0 +1,4 @@
+[01:10:40] interval 2s rep 1: {'points': 74, 'tcp_state_events': 176715, 'keyframe_only_median': 0.9966342557965595, 'keyframe_only_min': 0.005937654626422563, 'with_events_median': 1, 'with_events_min': 0.9881796690307328}
+[01:13:13] interval 2s rep 2: {'points': 81, 'tcp_state_events': 176785, 'keyframe_only_median': 0.9965831435079726, 'keyframe_only_min': 0.020442930153321975, 'with_events_median': 1, 'with_events_min': 0.9863713798977853}
+[01:15:46] interval 5s rep 1: {'points': 81, 'tcp_state_events': 176463, 'keyframe_only_median': 0.9912718204488778, 'keyframe_only_min': 0.9769673704414588, 'with_events_median': 1, 'with_events_min': 0.9919354838709677}
+[01:18:19] interval 5s rep 2: {'points': 80, 'tcp_state_events': 177094, 'keyframe_only_median': 0.9917199849454271, 'keyframe_only_min': 0.9785138764547896, 'with_events_median': 1, 'with_events_min': 0.9929511278195489}

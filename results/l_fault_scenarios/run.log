@@ -1,0 +1,48 @@
+[02:03:50] node: 12 cpus, kernel 6.6.87.2-microsoft-standard-WSL2; baseline 30s, fault 20s, reps 2
+[02:03:50] == cpu_saturation rep 1
+   expected hit 3/3: ['sched.cpu_busy_pct', 'sched.runqueue_wait_ms_per_s_per_cpu', 'sched.procs_running_per_cpu']  | fired: ['cgroup.max_cpu_pressure_pct', 'sched.cpu_busy_pct', 'sched.procs_running_per_cpu', 'sched.runqueue_wait_ms_per_s_per_cpu']
+[02:04:53] == cgroup_throttle rep 1
+   expected hit 1/1: ['cgroup.max_throttled_pct']  | fired: ['cgroup.max_cpu_pressure_pct', 'cgroup.max_throttled_pct', 'netstat.listen_overflows', 'sched.runqueue_wait_ms_per_s_per_cpu']
+[02:05:54] == memory_oom rep 1
+   expected hit 3/3: ['cgroup.oom_kill', 'memory.oom_kill', 'kmsg.kernel_warnings']  | fired: ['cgroup.memory_max_events', 'cgroup.oom_kill', 'kmsg.kernel_warnings', 'memory.oom_kill']
+[02:06:56] == memory_pressure rep 1
+   expected hit 1/1: ['cgroup.max_memory_pressure_pct']  | fired: ['cgroup.max_memory_pressure_pct']
+[02:07:58] == disk_saturation rep 1
+   expected hit 2/2: ['disk.busiest_util_pct', 'disk.busiest_avg_queue']  | fired: ['disk.busiest_avg_queue', 'disk.busiest_util_pct', 'interrupts.busiest_irq_per_s', 'sched.ctxsw_per_s']
+[02:09:05] == tcp_loss rep 1
+   expected hit 1/2: ['netstat.tcp_retrans_segs_per_s']  | fired: ['netstat.tcp_retrans_segs_per_s', 'netstat.tcp_timeouts_per_s']
+[02:10:07] == close_wait_leak rep 1
+   expected hit 1/1: ['socket.close_wait']  | fired: ['socket.close_wait']
+[02:11:09] == listen_overflow rep 1
+   expected hit 2/2: ['netstat.listen_overflows', 'socket.listen_queue_full']  | fired: ['netstat.listen_overflows', 'netstat.tcp_retrans_segs_per_s', 'netstat.tcp_timeouts_per_s', 'socket.listen_queue_full', 'socket.retransmitting_sockets']
+[02:12:11] == fork_storm rep 1
+   expected hit 2/3: ['cgroup.max_pids_pct', 'process.process_count']  | fired: ['cgroup.max_pids_pct', 'process.process_count']
+[02:13:13] == dentry_bloat rep 1
+   expected hit 2/2: ['slab.top_cache_growth_mb', 'memory.slab_growth_mb']  | fired: ['memory.slab_growth_mb', 'slab.top_cache_growth_mb']
+[02:14:15] == cpu_saturation rep 2
+   expected hit 3/3: ['sched.cpu_busy_pct', 'sched.runqueue_wait_ms_per_s_per_cpu', 'sched.procs_running_per_cpu']  | fired: ['cgroup.max_cpu_pressure_pct', 'sched.cpu_busy_pct', 'sched.procs_running_per_cpu', 'sched.runqueue_wait_ms_per_s_per_cpu']
+[02:15:18] == cgroup_throttle rep 2
+   expected hit 1/1: ['cgroup.max_throttled_pct']  | fired: ['cgroup.max_cpu_pressure_pct', 'cgroup.max_throttled_pct', 'sched.ctxsw_per_s', 'sched.runqueue_wait_ms_per_s_per_cpu']
+[02:16:20] == memory_oom rep 2
+   expected hit 3/3: ['cgroup.oom_kill', 'memory.oom_kill', 'kmsg.kernel_warnings']  | fired: ['cgroup.memory_max_events', 'cgroup.oom_kill', 'kmsg.kernel_warnings', 'memory.oom_kill']
+[02:17:22] == memory_pressure rep 2
+   expected hit 1/1: ['cgroup.max_memory_pressure_pct']  | fired: ['cgroup.max_memory_pressure_pct']
+[02:18:24] == disk_saturation rep 2
+   expected hit 2/2: ['disk.busiest_util_pct', 'disk.busiest_avg_queue']  | fired: ['disk.busiest_avg_queue', 'disk.busiest_util_pct', 'interrupts.busiest_irq_per_s', 'sched.ctxsw_per_s']
+[02:19:31] == tcp_loss rep 2
+   expected hit 1/2: ['netstat.tcp_retrans_segs_per_s']  | fired: ['netstat.tcp_retrans_segs_per_s', 'netstat.tcp_timeouts_per_s']
+[02:20:33] == close_wait_leak rep 2
+   expected hit 1/1: ['socket.close_wait']  | fired: ['socket.close_wait']
+[02:21:35] == listen_overflow rep 2
+   expected hit 2/2: ['netstat.listen_overflows', 'socket.listen_queue_full']  | fired: ['netstat.listen_overflows', 'netstat.tcp_retrans_segs_per_s', 'netstat.tcp_timeouts_per_s', 'socket.listen_queue_full', 'socket.retransmitting_sockets']
+[02:22:37] == fork_storm rep 2
+   expected hit 2/3: ['cgroup.max_pids_pct', 'process.process_count']  | fired: ['cgroup.max_pids_pct', 'process.process_count']
+[02:23:39] == dentry_bloat rep 2
+   expected hit 2/2: ['slab.top_cache_growth_mb', 'memory.slab_growth_mb']  | fired: ['memory.slab_growth_mb', 'slab.top_cache_growth_mb']
+[02:25:06] node: 12 cpus, kernel 6.6.87.2-microsoft-standard-WSL2; baseline 30s, fault 20s, reps 3
+[02:25:06] == no_fault rep 1
+   expected hit 0/0: []  | fired: ['netstat.listen_overflows']
+[02:26:08] == no_fault rep 2
+   expected hit 0/0: []  | fired: []
+[02:27:09] == no_fault rep 3
+   expected hit 0/0: []  | fired: []
