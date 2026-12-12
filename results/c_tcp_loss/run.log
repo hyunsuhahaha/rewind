@@ -1,0 +1,4 @@
+[22:00:53] traffic flowing without loss; warmup 40s
+[22:01:34] inject: netem loss 8% delay 10ms on rwveth0 for 40s
+[22:02:08] incident: bb30cb52-91db-4937-9a93-dc8196dd9473 persisted 2.9 (id state detect_latency_s)
+verify_exit=0

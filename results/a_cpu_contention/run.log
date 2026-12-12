@@ -1,0 +1,4 @@
+[21:57:38] agent up; warmup 40s (baseline + pre-incident history)
+[21:58:18] inject: stress-ng --cpu 24 for 45s
+[21:59:00] incident: 7ea78ef5-71dc-449c-9ac4-3de7252790c0 persisted 3.9 (id state detect_latency_s)
+verify_exit=0

@@ -1,0 +1,156 @@
+{
+  "version": "capture-v1",
+  "normal": {
+    "sched_threshold_us": 0,
+    "sched_sample_1_in_n": 1,
+    "block_threshold_us": 0,
+    "block_sample_1_in_n": 1,
+    "tcp_state_sample_1_in_n": 1
+  },
+  "incident": {
+    "cpu": {
+      "sched_threshold_us": 1000,
+      "sched_sample_1_in_n": 100,
+      "block_threshold_us": 10000,
+      "block_sample_1_in_n": 100,
+      "tcp_state_sample_1_in_n": 1
+    },
+    "disk": {
+      "sched_threshold_us": 5000,
+      "sched_sample_1_in_n": 2000,
+      "block_threshold_us": 0,
+      "block_sample_1_in_n": 1,
+      "tcp_state_sample_1_in_n": 1
+    },
+    "manual": {
+      "sched_threshold_us": 0,
+      "sched_sample_1_in_n": 1,
+      "block_threshold_us": 1000,
+      "block_sample_1_in_n": 10,
+      "tcp_state_sample_1_in_n": 1
+    },
+    "network": {
+      "sched_threshold_us": 5000,
+      "sched_sample_1_in_n": 2000,
+      "block_threshold_us": 10000,
+      "block_sample_1_in_n": 100,
+      "tcp_state_sample_1_in_n": 1
+    }
+  },
+  "continuous": {
+    "sched_threshold_us": 0,
+    "sched_sample_1_in_n": 1,
+    "block_threshold_us": 0,
+    "block_sample_1_in_n": 1,
+    "tcp_state_sample_1_in_n": 1
+  },
+  "capture_duration": "30s",
+  "cooldown": "1m0s",
+  "max_events_per_sec_normal": 5000,
+  "max_events_per_sec_incident": 40000,
+  "enabled_sources": [
+    "sched",
+    "block",
+    "tcp_retransmit",
+    "tcp_state"
+  ],
+  "trigger": {
+    "rules": [
+      {
+        "name": "cpu_psi",
+        "signal": "psi_cpu_some_pct",
+        "threshold": 60,
+        "unit": "%",
+        "consecutive": 4,
+        "clear_ratio": 0.7,
+        "baseline_quantile": 0.9,
+        "baseline_factor": 1.2,
+        "baseline_window": 300,
+        "min_baseline": 30,
+        "ceiling": 95,
+        "enabled": false
+      },
+      {
+        "name": "cpu_saturation",
+        "signal": "runnable_per_cpu",
+        "threshold": 1.5,
+        "unit": "runnable/cpu",
+        "consecutive": 4,
+        "clear_ratio": 0.6,
+        "baseline_quantile": 0.9,
+        "baseline_factor": 1.2,
+        "baseline_window": 300,
+        "min_baseline": 30,
+        "enabled": false
+      },
+      {
+        "name": "disk_queue",
+        "signal": "disk_queue_depth",
+        "threshold": 8,
+        "unit": "requests in flight",
+        "consecutive": 3,
+        "clear_ratio": 0.5,
+        "baseline_quantile": 0.9,
+        "baseline_factor": 1.2,
+        "baseline_window": 300,
+        "min_baseline": 30,
+        "enabled": false
+      },
+      {
+        "name": "io_psi",
+        "signal": "psi_io_some_pct",
+        "threshold": 40,
+        "unit": "%",
+        "consecutive": 3,
+        "clear_ratio": 0.6,
+        "baseline_quantile": 0.9,
+        "baseline_factor": 1.2,
+        "baseline_window": 300,
+        "min_baseline": 30,
+        "ceiling": 95,
+        "enabled": false
+      },
+      {
+        "name": "sched_latency",
+        "signal": "sched_p99_le_us",
+        "threshold": 65536,
+        "unit": "us",
+        "consecutive": 4,
+        "clear_ratio": 0.5,
+        "min_count": 200,
+        "baseline_quantile": 0.9,
+        "baseline_factor": 1.2,
+        "baseline_window": 300,
+        "min_baseline": 30,
+        "enabled": false
+      },
+      {
+        "name": "block_latency",
+        "signal": "block_p99_le_us",
+        "threshold": 65536,
+        "unit": "us",
+        "consecutive": 3,
+        "clear_ratio": 0.5,
+        "min_count": 20,
+        "baseline_quantile": 0.9,
+        "baseline_factor": 1.2,
+        "baseline_window": 300,
+        "min_baseline": 30,
+        "enabled": false
+      },
+      {
+        "name": "tcp_retransmit",
+        "signal": "tcp_retransmit_per_s",
+        "threshold": 20,
+        "unit": "events/s",
+        "consecutive": 3,
+        "clear_ratio": 0.3,
+        "baseline_quantile": 0.9,
+        "baseline_factor": 1.2,
+        "baseline_window": 300,
+        "min_baseline": 30,
+        "enabled": false
+      }
+    ]
+  }
+}

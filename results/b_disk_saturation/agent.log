@@ -1,0 +1,15 @@
+time=2026-12-12T21:59:19.755+09:00 level=INFO msg="rewind agent running" listen=127.0.0.1:9290 bundles=/var/lib/rewind-exp/b_disk_saturation policy=capture-v1 trigger_policy=trig-9811ce2f continuous=false
+time=2026-12-12T22:00:02.796+09:00 level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-12T22:00:02.802+09:00 level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-12T22:00:02.805+09:00 level=INFO msg="incident started" id=d77ab424-566c-420f-b313-f88a2b702012 trigger=disk_queue pre_events=34824 pre_seconds=43.015883504 category=disk
+time=2026-12-12T22:00:02.806+09:00 level=INFO msg=trigger type=disk_queue observed=85.22 threshold=8 accepted=true reason=""
+time=2026-12-12T22:00:03.796+09:00 level=INFO msg=governor level=1 reason="emitted 85469 ev/s > budget 40000"
+time=2026-12-12T22:00:04.796+09:00 level=INFO msg=governor level=2 reason="emitted 55782 ev/s > budget 40000"
+time=2026-12-12T22:00:05.810+09:00 level=INFO msg=trigger type=cpu_saturation observed=2 threshold=1.5 accepted=false reason="incident already capturing on this node; recorded as related signal"
+time=2026-12-12T22:00:07.805+09:00 level=INFO msg=governor level=3 reason="emitted 43605 ev/s > budget 40000"
+time=2026-12-12T22:00:10.837+09:00 level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-12T22:00:19.581+09:00 level=INFO msg="incident persisted" id=d77ab424-566c-420f-b313-f88a2b702012 state=persisted dir=/var/lib/rewind-exp/b_disk_saturation/incident-d77ab424-566c-420f-b313-f88a2b702012 bytes=11760992 seconds=8.742565637 err=<nil>
+time=2026-12-12T22:00:19.583+09:00 level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-12T22:00:20.834+09:00 level=INFO msg=governor level=2 reason="load fell to 17 ev/s; relaxing one level"
+time=2026-12-12T22:00:30.835+09:00 level=INFO msg=governor level=1 reason="load fell to 115 ev/s; relaxing one level"
+time=2026-12-12T22:00:40.875+09:00 level=INFO msg=governor level=0 reason="load fell to 680 ev/s; relaxing one level"

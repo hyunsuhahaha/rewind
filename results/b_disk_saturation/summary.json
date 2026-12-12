@@ -1,0 +1,57 @@
+{
+  "incident_id": "d77ab424-566c-420f-b313-f88a2b702012",
+  "status": "complete",
+  "trigger": {
+    "type": "disk_queue",
+    "signal": "disk_queue_depth",
+    "observed": 85.22,
+    "threshold": 8,
+    "ts_wall": "2026-12-12T13:00:02.795Z"
+  },
+  "scope": {
+    "kind": "devices",
+    "basis": "recorded events in the last 5s before the trigger (Normal-Mode filtering applies)",
+    "items": [
+      {
+        "key": "dev:8:96",
+        "label": "8:96",
+        "value": 20630.11,
+        "events": 2816
+      }
+    ]
+  },
+  "pre_seconds": 43.016904875,
+  "pre_events": 34833,
+  "post_seconds": 7.994449052,
+  "post_events": 322551,
+  "end_reason": "post_buffer_budget_reached",
+  "kernel_lost": {
+    "block": 0,
+    "sched": 0,
+    "tcp_retransmit": 0,
+    "tcp_state": 0
+  },
+  "userspace_dropped": 0,
+  "verdict": "candidate_identified",
+  "summary": "Most supported candidate: Block device saturation / slow I/O (weak, score 2). This is a ranked hypothesis based on correlated evidence, not a confirmed root cause.",
+  "candidates": [
+    {
+      "id": "disk_saturation",
+      "verdict": "weak",
+      "score": 2
+    },
+    {
+      "id": "cpu_contention",
+      "verdict": "not_supported",
+      "score": 0
+    },
+    {
+      "id": "tcp_loss",
+      "verdict": "not_supported",
+      "score": 0
+    }
+  ],
+  "verify_ok": true,
+  "related_signals": 1,
+  "bundle_bytes": 11760992
+}

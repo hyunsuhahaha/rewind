@@ -1,0 +1,500 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * REWIND kernel instrumentation.
+ *
+ * Three measurement families, all bounded:
+ *   - CPU run-queue latency   (sched_wakeup / sched_wakeup_new / sched_switch)
+ *   - Block request latency   (block_rq_insert / block_rq_issue / block_rq_complete)
+ *   - TCP retransmit + state  (tcp_retransmit_skb / inet_sock_set_state)
+ *
+ * Every measurement updates in-kernel histograms/counters. Only events that
+ * pass the policy in `config` are copied to the ring buffer. Ring-buffer
+ * reservation failures are counted, never hidden.
+ */
+#include "vmlinux.h"
+#include <bpf/bpf_helpers.h>
+#include <bpf/bpf_tracing.h>
+#include <bpf/bpf_core_read.h>
+#include "rewind.h"
+
+char LICENSE[] SEC("license") = "GPL";
+
+#define TASK_RUNNING 0
+#define AF_INET 2
+#define AF_INET6 10
+#define IPPROTO_TCP 6
+#define REQ_OP_MASK 0xff
+#define SCHED_ANOMALY_NS (10ULL * 1000 * 1000 * 1000)
+
+/* Transport only: the user-space Rolling Buffer is the history store.
+ * Size is overridden by the loader (default 8 MiB). */
+struct {
+	__uint(type, BPF_MAP_TYPE_RINGBUF);
+	__uint(max_entries, 8 << 20);
+} events SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_ARRAY);
+	__uint(max_entries, 1);
+	__type(key, __u32);
+	__type(value, struct rw_config);
+} rw_cfg SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+	__uint(max_entries, RW_ST_MAX);
+	__type(key, __u32);
+	__type(value, __u64);
+} stats SEC(".maps");
+
+/* key 0 = sched delay, key 1 = block latency */
+struct {
+	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+	__uint(max_entries, 2);
+	__type(key, __u32);
+	__type(value, struct rw_hist);
+} hists SEC(".maps");
+
+struct sched_start {
+	__u64 ts;
+	__u32 kind;
+	__u32 _pad;
+};
+
+/* LRU: bounded; tasks that exit while runnable are evicted automatically. */
+struct {
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
+	__uint(max_entries, 16384);
+	__type(key, __u32);
+	__type(value, struct sched_start);
+} sched_start SEC(".maps");
+
+struct rq_info {
+	__u64 issue_ts;
+	__u64 cgroup_id;
+	__u64 task_start_ns;
+	__u32 pid;
+	__u32 tid;
+	__u32 issuer_src;
+	__u32 _pad;
+	char comm[RW_COMM_LEN];
+};
+
+struct {
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
+	__uint(max_entries, 8192);
+	__type(key, __u64);
+	__type(value, struct rq_info);
+} rq_infos SEC(".maps");
+
+/* kernels < 5.14 named the field `state` */
+struct task_struct___o {
+	volatile long state;
+} __attribute__((preserve_access_index));
+
+static __always_inline __u32 task_state(struct task_struct *t)
+{
+	if (bpf_core_field_exists(t->__state))
+		return BPF_CORE_READ(t, __state);
+	return (__u32)BPF_CORE_READ((struct task_struct___o *)t, state);
+}
+
+static __always_inline void stat_inc(__u32 idx)
+{
+	__u64 *v = bpf_map_lookup_elem(&stats, &idx);
+	if (v)
+		*v += 1;
+}
+
+static __always_inline void stat_add(__u32 idx, __u64 n)
+{
+	__u64 *v = bpf_map_lookup_elem(&stats, &idx);
+	if (v)
+		*v += n;
+}
+
+static __always_inline struct rw_config *cfg(void)
+{
+	__u32 k = 0;
+	return bpf_map_lookup_elem(&rw_cfg, &k);
+}
+
+static __always_inline int enabled(struct rw_config *c, int src)
+{
+	return c && (c->enabled_mask & (1u << src));
+}
+
+static __always_inline __u32 log2_u64(__u64 v)
+{
+	__u32 r = 0;
+#pragma unroll
+	for (int i = 0; i < 6; i++) {
+		__u32 sh = 32 >> i;
+		if (v >> sh) {
+			v >>= sh;
+			r += sh;
+		}
+	}
+	return r;
+}
+
+static __always_inline void hist_add(__u32 key, __u64 ns)
+{
+	struct rw_hist *h = bpf_map_lookup_elem(&hists, &key);
+	if (!h)
+		return;
+	__u64 us = ns / 1000;
+	__u32 slot = us ? log2_u64(us) + 1 : 0; /* slot 0: <1us, slot k: [2^(k-1), 2^k) us */
+	if (slot >= RW_HIST_SLOTS)
+		slot = RW_HIST_SLOTS - 1;
+	h->slots[slot] += 1;
+}
+
+/* policy decision for threshold-based sources */
+static __always_inline int should_emit(int src, __u64 val, __u64 thresh, __u32 sample_n)
+{
+	if (val >= thresh)
+		return 1;
+	if (sample_n == 0) {
+		stat_inc(src * RW_ST_PER_SRC + RW_ST_FILTERED);
+		return 0;
+	}
+	if (sample_n == 1 || (bpf_get_prandom_u32() % sample_n) == 0)
+		return 1;
+	stat_inc(src * RW_ST_PER_SRC + RW_ST_SAMPLED_OUT);
+	return 0;
+}
+
+static __always_inline int focus_ok(struct rw_config *c, __u32 tgid, __u64 cgid)
+{
+	if (c->focus_tgid && c->focus_tgid != tgid)
+		return 0;
+	if (c->focus_cgroup && c->focus_cgroup != cgid)
+		return 0;
+	return 1;
+}
+
+static __always_inline __u64 task_cgroup_id(struct task_struct *t)
+{
+	return BPF_CORE_READ(t, cgroups, dfl_cgrp, kn, id);
+}
+
+static __always_inline struct rw_event *reserve(int src)
+{
+	struct rw_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+	if (!e) {
+		stat_inc(src * RW_ST_PER_SRC + RW_ST_LOST);
+		return 0;
+	}
+	return e;
+}
+
+/* ------------------------------------------------------------------ */
+/* CPU run-queue latency                                               */
+/* ------------------------------------------------------------------ */
+
+static __always_inline void sched_enqueue(struct task_struct *p, __u32 kind)
+{
+	__u32 tid = BPF_CORE_READ(p, pid);
+	if (!tid)
+		return;
+	struct sched_start v = { .ts = bpf_ktime_get_ns(), .kind = kind };
+	/* overwrite: a duplicate wakeup restarts the wait from the latest enqueue */
+	bpf_map_update_elem(&sched_start, &tid, &v, BPF_ANY);
+}
+
+SEC("tp_btf/sched_wakeup")
+int BPF_PROG(rw_sched_wakeup, struct task_struct *p)
+{
+	struct rw_config *c = cfg();
+	if (!enabled(c, RW_SRC_SCHED))
+		return 0;
+	sched_enqueue(p, RW_SCHED_WAKEUP);
+	return 0;
+}
+
+SEC("tp_btf/sched_wakeup_new")
+int BPF_PROG(rw_sched_wakeup_new, struct task_struct *p)
+{
+	struct rw_config *c = cfg();
+	if (!enabled(c, RW_SRC_SCHED))
+		return 0;
+	sched_enqueue(p, RW_SCHED_WAKEUP_NEW);
+	return 0;
+}
+
+SEC("tp_btf/sched_switch")
+int BPF_PROG(rw_sched_switch, bool preempt, struct task_struct *prev, struct task_struct *next)
+{
+	struct rw_config *c = cfg();
+	if (!enabled(c, RW_SRC_SCHED))
+		return 0;
+
+	/* prev is still runnable -> it goes back to the run queue and waits again */
+	if (task_state(prev) == TASK_RUNNING)
+		sched_enqueue(prev, RW_SCHED_PREEMPT);
+
+	__u32 tid = BPF_CORE_READ(next, pid);
+	if (!tid)
+		return 0;
+	struct sched_start *st = bpf_map_lookup_elem(&sched_start, &tid);
+	if (!st)
+		return 0;
+	__u64 now = bpf_ktime_get_ns();
+	__u64 start = st->ts;
+	__u32 kind = st->kind;
+	bpf_map_delete_elem(&sched_start, &tid);
+	if (now < start)
+		return 0;
+	__u64 delta = now - start;
+
+	stat_inc(RW_SRC_SCHED * RW_ST_PER_SRC + RW_ST_SEEN);
+	if (delta > SCHED_ANOMALY_NS) {
+		stat_inc(RW_ST_SCHED_ANOMALY);
+		return 0;
+	}
+	hist_add(0, delta);
+	stat_add(RW_ST_SCHED_DELAY_SUM, delta);
+
+	__u32 tgid = BPF_CORE_READ(next, tgid);
+	__u64 cgid = task_cgroup_id(next);
+	if (!focus_ok(c, tgid, cgid)) {
+		stat_inc(RW_SRC_SCHED * RW_ST_PER_SRC + RW_ST_FILTERED);
+		return 0;
+	}
+	if (!should_emit(RW_SRC_SCHED, delta, c->sched_thresh_ns, c->sched_sample_n))
+		return 0;
+
+	struct rw_event *e = reserve(RW_SRC_SCHED);
+	if (!e)
+		return 0;
+	e->ts_ns = now;
+	e->cgroup_id = cgid;
+	e->task_start_ns = BPF_CORE_READ(next, group_leader, start_time);
+	e->type = RW_EV_SCHED_LATENCY;
+	e->cpu = bpf_get_smp_processor_id();
+	e->pid = tgid;
+	e->tid = tid;
+	bpf_probe_read_kernel_str(e->comm, sizeof(e->comm), next->comm);
+	__builtin_memset(&e->tcp, 0, sizeof(e->tcp)); /* largest union member */
+	e->sched.delay_ns = delta;
+	e->sched.kind = kind;
+	bpf_ringbuf_submit(e, 0);
+	stat_inc(RW_SRC_SCHED * RW_ST_PER_SRC + RW_ST_EMITTED);
+	return 0;
+}
+
+SEC("tp_btf/sched_process_exit")
+int BPF_PROG(rw_sched_exit, struct task_struct *p)
+{
+	__u32 tid = BPF_CORE_READ(p, pid);
+	bpf_map_delete_elem(&sched_start, &tid);
+	return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Block request issue -> complete latency                             */
+/* ------------------------------------------------------------------ */
+
+static __always_inline void fill_current(struct rq_info *ri, __u32 src)
+{
+	struct task_struct *t = bpf_get_current_task_btf();
+	__u64 pt = bpf_get_current_pid_tgid();
+	ri->pid = pt >> 32;
+	ri->tid = (__u32)pt;
+	ri->cgroup_id = bpf_get_current_cgroup_id();
+	ri->task_start_ns = BPF_CORE_READ(t, group_leader, start_time);
+	ri->issuer_src = src;
+	bpf_get_current_comm(ri->comm, sizeof(ri->comm));
+}
+
+SEC("tp_btf/block_rq_insert")
+int BPF_PROG(rw_block_rq_insert, struct request *rq)
+{
+	struct rw_config *c = cfg();
+	if (!enabled(c, RW_SRC_BLOCK))
+		return 0;
+	__u64 key = (__u64)rq;
+	struct rq_info ri = {};
+	fill_current(&ri, RW_ISSUER_INSERT);
+	bpf_map_update_elem(&rq_infos, &key, &ri, BPF_ANY);
+	return 0;
+}
+
+SEC("tp_btf/block_rq_issue")
+int BPF_PROG(rw_block_rq_issue, struct request *rq)
+{
+	struct rw_config *c = cfg();
+	if (!enabled(c, RW_SRC_BLOCK))
+		return 0;
+	__u64 key = (__u64)rq;
+	__u64 now = bpf_ktime_get_ns();
+	struct rq_info *ri = bpf_map_lookup_elem(&rq_infos, &key);
+	if (ri) {
+		ri->issue_ts = now;
+		return 0;
+	}
+	/* no insert seen (direct issue / bypass): attribute to the issuing context */
+	struct rq_info nri = {};
+	fill_current(&nri, RW_ISSUER_ISSUE);
+	nri.issue_ts = now;
+	bpf_map_update_elem(&rq_infos, &key, &nri, BPF_ANY);
+	return 0;
+}
+
+SEC("tp_btf/block_rq_complete")
+int BPF_PROG(rw_block_rq_complete, struct request *rq, blk_status_t error, unsigned int nr_bytes)
+{
+	struct rw_config *c = cfg();
+	if (!enabled(c, RW_SRC_BLOCK))
+		return 0;
+	__u64 key = (__u64)rq;
+	struct rq_info *ri = bpf_map_lookup_elem(&rq_infos, &key);
+	if (!ri || !ri->issue_ts) {
+		stat_inc(RW_ST_BLOCK_NO_ISSUE);
+		if (ri)
+			bpf_map_delete_elem(&rq_infos, &key);
+		return 0;
+	}
+	__u64 now = bpf_ktime_get_ns();
+	__u64 delta = now > ri->issue_ts ? now - ri->issue_ts : 0;
+	struct rq_info info = *ri;
+	bpf_map_delete_elem(&rq_infos, &key);
+
+	stat_inc(RW_SRC_BLOCK * RW_ST_PER_SRC + RW_ST_SEEN);
+	hist_add(1, delta);
+	stat_add(RW_ST_BLOCK_LAT_SUM, delta);
+
+	if (!focus_ok(c, info.pid, info.cgroup_id)) {
+		stat_inc(RW_SRC_BLOCK * RW_ST_PER_SRC + RW_ST_FILTERED);
+		return 0;
+	}
+	if (!should_emit(RW_SRC_BLOCK, delta, c->block_thresh_ns, c->block_sample_n))
+		return 0;
+
+	struct rw_event *e = reserve(RW_SRC_BLOCK);
+	if (!e)
+		return 0;
+	struct gendisk *disk = BPF_CORE_READ(rq, q, disk);
+	__u32 major = 0, minor = 0;
+	if (disk) {
+		major = BPF_CORE_READ(disk, major);
+		minor = BPF_CORE_READ(disk, first_minor);
+	}
+	e->ts_ns = now;
+	e->cgroup_id = info.cgroup_id;
+	e->task_start_ns = info.task_start_ns;
+	e->type = RW_EV_BLOCK_LATENCY;
+	e->cpu = bpf_get_smp_processor_id();
+	e->pid = info.pid;
+	e->tid = info.tid;
+	__builtin_memcpy(e->comm, info.comm, sizeof(e->comm));
+	__builtin_memset(&e->tcp, 0, sizeof(e->tcp));
+	e->block.latency_ns = delta;
+	e->block.sector = BPF_CORE_READ(rq, __sector);
+	e->block.dev = (major << 20) | minor;
+	e->block.nr_bytes = nr_bytes;
+	e->block.op = BPF_CORE_READ(rq, cmd_flags) & REQ_OP_MASK;
+	e->block.issuer_src = info.issuer_src;
+	e->block.error = error;
+	bpf_ringbuf_submit(e, 0);
+	stat_inc(RW_SRC_BLOCK * RW_ST_PER_SRC + RW_ST_EMITTED);
+	return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* TCP                                                                  */
+/* ------------------------------------------------------------------ */
+
+static __always_inline void fill_sock(struct rw_event *e, const struct sock *sk)
+{
+	__u16 family = BPF_CORE_READ(sk, __sk_common.skc_family);
+	e->tcp.skaddr = (__u64)sk;
+	e->tcp.family = family;
+	e->tcp.sport = BPF_CORE_READ(sk, __sk_common.skc_num);
+	e->tcp.dport = __builtin_bswap16(BPF_CORE_READ(sk, __sk_common.skc_dport));
+	e->tcp.state = BPF_CORE_READ(sk, __sk_common.skc_state);
+	/* explicit sizes: BPF_CORE_READ_INTO on a u8[] would copy only 1 byte */
+	if (family == AF_INET) {
+		bpf_core_read(e->tcp.saddr, 4, &sk->__sk_common.skc_rcv_saddr);
+		bpf_core_read(e->tcp.daddr, 4, &sk->__sk_common.skc_daddr);
+	} else if (family == AF_INET6) {
+		bpf_core_read(e->tcp.saddr, 16, &sk->__sk_common.skc_v6_rcv_saddr);
+		bpf_core_read(e->tcp.daddr, 16, &sk->__sk_common.skc_v6_daddr);
+	}
+}
+
+static __always_inline void fill_ctx_task(struct rw_event *e)
+{
+	/* NOTE: retransmits usually fire from timer/softirq context; this is the
+	 * interrupted task, NOT necessarily the socket owner. */
+	struct task_struct *t = bpf_get_current_task_btf();
+	__u64 pt = bpf_get_current_pid_tgid();
+	e->pid = pt >> 32;
+	e->tid = (__u32)pt;
+	e->task_start_ns = BPF_CORE_READ(t, group_leader, start_time);
+	e->cpu = bpf_get_smp_processor_id();
+	bpf_get_current_comm(e->comm, sizeof(e->comm));
+}
+
+static __always_inline __u64 sock_cgroup_id(const struct sock *sk)
+{
+	if (bpf_core_field_exists(sk->sk_cgrp_data.cgroup))
+		return BPF_CORE_READ(sk, sk_cgrp_data.cgroup, kn, id);
+	return 0;
+}
+
+SEC("tp_btf/tcp_retransmit_skb")
+int BPF_PROG(rw_tcp_retransmit_skb, const struct sock *sk, const struct sk_buff *skb)
+{
+	struct rw_config *c = cfg();
+	if (!enabled(c, RW_SRC_TCP_RETX))
+		return 0;
+	stat_inc(RW_SRC_TCP_RETX * RW_ST_PER_SRC + RW_ST_SEEN);
+	struct rw_event *e = reserve(RW_SRC_TCP_RETX);
+	if (!e)
+		return 0;
+	__builtin_memset(&e->tcp, 0, sizeof(e->tcp));
+	e->ts_ns = bpf_ktime_get_ns();
+	e->type = RW_EV_TCP_RETRANS;
+	e->cgroup_id = sock_cgroup_id(sk);
+	fill_ctx_task(e);
+	fill_sock(e, sk);
+	bpf_ringbuf_submit(e, 0);
+	stat_inc(RW_SRC_TCP_RETX * RW_ST_PER_SRC + RW_ST_EMITTED);
+	return 0;
+}
+
+SEC("tp_btf/inet_sock_set_state")
+int BPF_PROG(rw_inet_sock_set_state, const struct sock *sk, const int oldstate, const int newstate)
+{
+	struct rw_config *c = cfg();
+	if (!enabled(c, RW_SRC_TCP_STATE))
+		return 0;
+	if (BPF_CORE_READ(sk, sk_protocol) != IPPROTO_TCP)
+		return 0;
+	stat_inc(RW_SRC_TCP_STATE * RW_ST_PER_SRC + RW_ST_SEEN);
+	__u32 n = c->tcp_state_sample_n;
+	if (n == 0) {
+		stat_inc(RW_SRC_TCP_STATE * RW_ST_PER_SRC + RW_ST_FILTERED);
+		return 0;
+	}
+	if (n > 1 && (bpf_get_prandom_u32() % n) != 0) {
+		stat_inc(RW_SRC_TCP_STATE * RW_ST_PER_SRC + RW_ST_SAMPLED_OUT);
+		return 0;
+	}
+	struct rw_event *e = reserve(RW_SRC_TCP_STATE);
+	if (!e)
+		return 0;
+	__builtin_memset(&e->tcp, 0, sizeof(e->tcp));
+	e->ts_ns = bpf_ktime_get_ns();
+	e->type = RW_EV_TCP_STATE;
+	e->cgroup_id = sock_cgroup_id(sk);
+	fill_ctx_task(e);
+	fill_sock(e, sk);
+	e->tcp.state = oldstate;
+	e->tcp.newstate = newstate;
+	bpf_ringbuf_submit(e, 0);
+	stat_inc(RW_SRC_TCP_STATE * RW_ST_PER_SRC + RW_ST_EMITTED);
+	return 0;
+}

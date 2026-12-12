@@ -1,0 +1,18 @@
+time=2026-12-12T22:02:44.461+09:00 level=INFO msg="rewind agent running" listen=127.0.0.1:9290 bundles=/var/lib/rewind-exp/d_observer_overload policy=capture-v1 trigger_policy=trig-1d861154 continuous=false
+time=2026-12-12T22:02:46.465+09:00 level=INFO msg=governor level=1 reason="emitted 19028 ev/s > budget 5000"
+time=2026-12-12T22:02:47.464+09:00 level=INFO msg=governor level=2 reason="emitted 5194 ev/s > budget 5000"
+time=2026-12-12T22:03:06.465+09:00 level=INFO msg=governor level=3 reason="emitted 5880 ev/s > budget 5000"
+time=2026-12-12T22:03:26.506+09:00 level=INFO msg=governor level=4 reason="emitted 15306 ev/s > budget 5000"
+time=2026-12-12T22:03:27.501+09:00 level=INFO msg=governor level=5 reason="emitted 5406 ev/s > budget 5000"
+time=2026-12-12T22:04:07.186+09:00 level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-12T22:04:07.187+09:00 level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-12T22:04:07.187+09:00 level=INFO msg="incident started" id=af4ed9de-be66-4ade-95a1-7077000e86f3 trigger=manual pre_events=234582 pre_seconds=82.666836043 category=manual
+time=2026-12-12T22:04:07.187+09:00 level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-12T22:04:16.592+09:00 level=INFO msg=governor level=4 reason="load fell to 3150 ev/s; relaxing one level"
+time=2026-12-12T22:04:22.579+09:00 level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-12T22:04:23.574+09:00 level=INFO msg=governor level=5 reason="emitted 7664 ev/s > budget 5000"
+time=2026-12-12T22:04:28.836+09:00 level=INFO msg="incident persisted" id=af4ed9de-be66-4ade-95a1-7077000e86f3 state=persisted dir=/var/lib/rewind-exp/d_observer_overload/incident-af4ed9de-be66-4ade-95a1-7077000e86f3 bytes=11043189 seconds=6.254909222 err=<nil>
+time=2026-12-12T22:04:28.837+09:00 level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-12T22:04:34.575+09:00 level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-12T22:04:37.574+09:00 level=INFO msg=governor level=4 reason="load fell to 922 ev/s; relaxing one level"
+time=2026-12-12T22:04:47.612+09:00 level=INFO msg=governor level=3 reason="load fell to 1242 ev/s; relaxing one level"

@@ -1,0 +1,50 @@
+{
+  "incident_id": "af4ed9de-be66-4ade-95a1-7077000e86f3",
+  "status": "complete",
+  "trigger": {
+    "type": "manual",
+    "signal": "operator",
+    "observed": 0,
+    "threshold": 0,
+    "ts_wall": "2026-12-12T13:04:07.186Z"
+  },
+  "scope": {
+    "kind": "node",
+    "basis": "recorded events in the last 5s before the trigger (Normal-Mode filtering applies)",
+    "items": null
+  },
+  "pre_seconds": 82.668411439,
+  "pre_events": 234582,
+  "post_seconds": 15.352517417,
+  "post_events": 71812,
+  "end_reason": "capture_duration_elapsed",
+  "kernel_lost": {
+    "block": 0,
+    "sched": 0,
+    "tcp_retransmit": 0,
+    "tcp_state": 0
+  },
+  "userspace_dropped": 0,
+  "verdict": "candidate_identified",
+  "summary": "Most supported candidate: CPU contention (run-queue saturation) (weak, score 3). This is a ranked hypothesis based on correlated evidence, not a confirmed root cause.",
+  "candidates": [
+    {
+      "id": "cpu_contention",
+      "verdict": "weak",
+      "score": 3
+    },
+    {
+      "id": "disk_saturation",
+      "verdict": "not_supported",
+      "score": 0
+    },
+    {
+      "id": "tcp_loss",
+      "verdict": "not_supported",
+      "score": 0
+    }
+  ],
+  "verify_ok": true,
+  "related_signals": 0,
+  "bundle_bytes": 11043189
+}

@@ -1,0 +1,371 @@
+package bundle
+
+import (
+	"bufio"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"time"
+
+	"rewind/internal/event"
+	"rewind/internal/rolling"
+	"rewind/internal/sampler"
+	"rewind/internal/sysinfo"
+	"rewind/internal/trigger"
+)
+
+type Limits struct {
+	Dir              string
+	MaxTotalBytes    int64   // global cap for all bundles
+	MaxIncidentBytes int64   // cap per bundle (events are trimmed to fit)
+	MaxCount         int     // max number of bundles kept
+	MinFreeBytes     uint64  // never write if the filesystem would drop below this
+	MinFreeRatio     float64 // ... or below this fraction free
+}
+
+func DefaultLimits(dir string) Limits {
+	return Limits{Dir: dir, MaxTotalBytes: 1 << 30, MaxIncidentBytes: 128 << 20, MaxCount: 50,
+		MinFreeBytes: 1 << 30, MinFreeRatio: 0.10}
+}
+
+type Input struct {
+	ID           string
+	DataOrigin   string
+	Node         sysinfo.NodeInfo
+	AgentVersion string
+	Trigger      trigger.Trigger
+	Related      []trigger.Trigger
+	Pre, Post    *rolling.Snapshot
+	FreezeMono   uint64
+	EndMono      uint64
+	EndReason    string
+	Samples      []sampler.Sample
+	Clock        []event.ClockPair
+	Policy       any
+	CaptureStats any
+	Loss         Loss
+}
+
+// AnalyzeFunc runs the investigation engine over a written (unpublished) bundle dir.
+type AnalyzeFunc func(dir string) (any, string, error)
+
+var ErrLowDisk = errors.New("insufficient free disk space; evidence persistence skipped to protect the host")
+
+const estBytesPerEvent = 64 // conservative compressed size estimate used for pre-trimming
+
+// Write persists one incident. It is called off the collection path.
+func Write(lim Limits, in Input, analyze AnalyzeFunc) (dir string, m Manifest, err error) {
+	if err = os.MkdirAll(lim.Dir, 0o750); err != nil {
+		return "", m, err
+	}
+	if err = checkDisk(lim, in); err != nil {
+		return "", m, err
+	}
+	_ = Prune(lim, lim.MaxIncidentBytes) // make room first
+
+	final := filepath.Join(lim.Dir, "incident-"+in.ID)
+	tmp := filepath.Join(lim.Dir, ".tmp-incident-"+in.ID)
+	_ = os.RemoveAll(tmp)
+	if err = os.Mkdir(tmp, 0o750); err != nil {
+		return "", m, err
+	}
+
+	cv := event.NewConverter(in.Clock)
+	m = Manifest{
+		SchemaVersion: SchemaVersion, EventSchemaVersion: event.SchemaVersion, IncidentID: in.ID,
+		Status: StatusIncomplete, DataOrigin: in.DataOrigin, CreatedAt: time.Now().UTC(),
+		AgentVersion: in.AgentVersion, Node: in.Node, Trigger: in.Trigger, RelatedSignals: in.Related,
+		CapturePolicy: in.Policy, ClockSync: in.Clock, Loss: in.Loss,
+	}
+	if m.RelatedSignals == nil {
+		m.RelatedSignals = []trigger.Trigger{}
+	}
+	fail := func(e error) (string, Manifest, error) {
+		m.Errors = append(m.Errors, e.Error())
+		// keep what was written, clearly marked incomplete
+		_ = writeJSON(filepath.Join(tmp, "manifest.json"), m)
+		_ = os.Rename(tmp, final+".incomplete")
+		return final + ".incomplete", m, e
+	}
+
+	evBudget := lim.MaxIncidentBytes - (4 << 20) // leave room for metrics/analysis
+	maxPre := int(evBudget / 2 / estBytesPerEvent)
+	maxPost := int(evBudget / 2 / estBytesPerEvent)
+
+	// Partition by kernel timestamp, not by which buffer an event landed in:
+	// events stamped just before the freeze can still be in flight in the BPF
+	// ring buffer and be read into post chunks (and vice versa).
+	preRecs, postRecs, moved := partition(in.Pre, in.Post, in.FreezeMono)
+	if moved > 0 {
+		m.Loss.Notes = append(m.Loss.Notes, fmt.Sprintf("%d events read across the freeze boundary were reassigned to pre/post by kernel timestamp (ring buffer delivery delay)", moved))
+	}
+	preFE, preWin, truncPre, err := writeEvents(filepath.Join(tmp, "pre-events.jsonl.gz"), preRecs, cv, maxPre, evBudget/2)
+	if err != nil {
+		return fail(fmt.Errorf("write pre-events: %w", err))
+	}
+	postFE, postWin, truncPost, err := writeEvents(filepath.Join(tmp, "post-events.jsonl.gz"), postRecs, cv, maxPost, evBudget/2)
+	if err != nil {
+		return fail(fmt.Errorf("write post-events: %w", err))
+	}
+	m.Loss.TruncatedPreEvents, m.Loss.TruncatedPostEvents = truncPre, truncPost
+	if truncPre+truncPost > 0 {
+		m.Loss.Notes = append(m.Loss.Notes, fmt.Sprintf("per-incident size cap (%d bytes) trimmed %d oldest pre and %d newest post events", lim.MaxIncidentBytes, truncPre, truncPost))
+	}
+
+	// Pre window = oldest kept event .. freeze (not "trigger - 120s").
+	preWin.ToMonoNs = in.FreezeMono
+	if preWin.FromMonoNs == 0 {
+		preWin.FromMonoNs = in.FreezeMono
+	}
+	postWin.FromMonoNs = in.FreezeMono
+	postWin.ToMonoNs = in.EndMono
+	for _, w := range []*Window{&preWin, &postWin} {
+		w.FromWall, w.ToWall = cv.WallString(w.FromMonoNs), cv.WallString(w.ToMonoNs)
+		if w.ToMonoNs > w.FromMonoNs {
+			w.Seconds = float64(w.ToMonoNs-w.FromMonoNs) / 1e9
+		}
+	}
+	m.Observation = Observation{Pre: preWin, Post: postWin, EndReason: in.EndReason}
+	if len(in.Samples) > 0 {
+		m.Observation.SamplesFromMonoNs = in.Samples[0].TsMonoNs
+		m.Observation.SamplesToMonoNs = in.Samples[len(in.Samples)-1].TsMonoNs
+	}
+
+	if err := writeJSON(filepath.Join(tmp, "metrics.json"), Metrics{
+		Note:    "per-second samples from in-kernel histograms/counters and procfs; include events filtered out of the event stream",
+		Samples: in.Samples}); err != nil {
+		return fail(err)
+	}
+	if err := writeJSON(filepath.Join(tmp, "capture-stats.json"), in.CaptureStats); err != nil {
+		return fail(err)
+	}
+	m.Files = []FileEntry{preFE, postFE}
+	for _, n := range []string{"metrics.json", "capture-stats.json"} {
+		fe, err := fileEntry(filepath.Join(tmp, n))
+		if err != nil {
+			return fail(err)
+		}
+		m.Files = append(m.Files, fe)
+	}
+	// manifest must exist (incomplete) before analysis reads the dir
+	if err := writeJSON(filepath.Join(tmp, "manifest.json"), m); err != nil {
+		return fail(err)
+	}
+	if analyze != nil {
+		res, _, aerr := analyze(tmp)
+		if aerr != nil {
+			m.Errors = append(m.Errors, "analysis: "+aerr.Error())
+		} else if err := writeJSON(filepath.Join(tmp, "analysis.json"), res); err != nil {
+			return fail(err)
+		} else if fe, err := fileEntry(filepath.Join(tmp, "analysis.json")); err == nil {
+			m.Files = append(m.Files, fe)
+		}
+	}
+	m.Status = StatusComplete
+	if err := writeJSON(filepath.Join(tmp, "manifest.json"), m); err != nil {
+		return fail(err)
+	}
+	if err := syncDir(tmp); err != nil {
+		return fail(err)
+	}
+	if err := os.Rename(tmp, final); err != nil {
+		return fail(err)
+	}
+	_ = syncDir(lim.Dir)
+	_ = Prune(lim, 0)
+	return final, m, nil
+}
+
+func checkDisk(lim Limits, in Input) error {
+	free, total, err := sysinfo.DiskFree(lim.Dir)
+	if err != nil {
+		return err
+	}
+	need := uint64(estBytesPerEvent * (eventsOf(in.Pre) + eventsOf(in.Post)))
+	if free < need+lim.MinFreeBytes || (total > 0 && float64(free-min(free, need))/float64(total) < lim.MinFreeRatio) {
+		return fmt.Errorf("%w (free=%d total=%d need~%d)", ErrLowDisk, free, total, need)
+	}
+	return nil
+}
+
+func eventsOf(s *rolling.Snapshot) int {
+	if s == nil {
+		return 0
+	}
+	return s.Events
+}
+
+type countWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *countWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
+}
+
+// writeEvents sorts by monotonic timestamp (ring buffer order is only
+// approximately time-ordered across CPUs) and writes gzip'd JSONL.
+func partition(pre, post *rolling.Snapshot, freeze uint64) (a, b []event.Record, moved int) {
+	n := func(s *rolling.Snapshot) int {
+		if s == nil {
+			return 0
+		}
+		return s.Events
+	}
+	a = make([]event.Record, 0, n(pre))
+	b = make([]event.Record, 0, n(post))
+	if pre != nil {
+		pre.Each(func(r []byte) {
+			if event.Record(r).Ts() < freeze {
+				a = append(a, event.Record(r))
+			} else {
+				b = append(b, event.Record(r))
+				moved++
+			}
+		})
+	}
+	if post != nil {
+		post.Each(func(r []byte) {
+			if event.Record(r).Ts() < freeze {
+				a = append(a, event.Record(r))
+				moved++
+			} else {
+				b = append(b, event.Record(r))
+			}
+		})
+	}
+	return a, b, moved
+}
+
+func writeEvents(path string, recs []event.Record, cv *event.Converter, maxEvents int, maxBytes int64) (FileEntry, Window, int, error) {
+	fe := FileEntry{Name: filepath.Base(path)}
+	var win Window
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640)
+	if err != nil {
+		return fe, win, 0, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	cw := &countWriter{w: io.MultiWriter(f, h)}
+	gz, _ := gzip.NewWriterLevel(cw, gzip.BestSpeed)
+	bw := bufio.NewWriterSize(gz, 256<<10)
+	enc := json.NewEncoder(bw)
+
+	sort.SliceStable(recs, func(i, j int) bool { return recs[i].Ts() < recs[j].Ts() })
+	trunc := 0
+	isPre := filepath.Base(path) == "pre-events.jsonl.gz"
+	if len(recs) > maxEvents {
+		trunc = len(recs) - maxEvents
+		if isPre {
+			recs = recs[trunc:] // keep events closest to the trigger
+		} else {
+			recs = recs[:maxEvents]
+		}
+	}
+	for i, r := range recs {
+		if cw.n > maxBytes {
+			trunc += len(recs) - i
+			break
+		}
+		if err := enc.Encode(event.Decode(r, uint64(i), cv.WallString(r.Ts()))); err != nil {
+			return fe, win, trunc, err
+		}
+		if win.FromMonoNs == 0 {
+			win.FromMonoNs = r.Ts()
+		}
+		win.Events++
+	}
+	if err := bw.Flush(); err != nil {
+		return fe, win, trunc, err
+	}
+	if err := gz.Close(); err != nil {
+		return fe, win, trunc, err
+	}
+	if err := f.Sync(); err != nil {
+		return fe, win, trunc, err
+	}
+	fe.Bytes, fe.SHA256, fe.Events = cw.n, hex.EncodeToString(h.Sum(nil)), win.Events
+	return fe, win, trunc, nil
+}
+
+func writeJSON(path string, v any) error {
+	tmp := path + ".tmp"
+	f, err := os.Create(tmp)
+	if err != nil {
+		return err
+	}
+	enc := json.NewEncoder(f)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func fileEntry(path string) (FileEntry, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return FileEntry{}, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	if err != nil {
+		return FileEntry{}, err
+	}
+	return FileEntry{Name: filepath.Base(path), Bytes: n, SHA256: hex.EncodeToString(h.Sum(nil))}, nil
+}
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
+// RecoverPartial marks bundles left half-written by a crash as incomplete.
+func RecoverPartial(dir string) []string {
+	ents, _ := os.ReadDir(dir)
+	var out []string
+	for _, e := range ents {
+		name := e.Name()
+		if !e.IsDir() || len(name) < 14 || name[:14] != ".tmp-incident-" {
+			continue
+		}
+		src := filepath.Join(dir, name)
+		dst := filepath.Join(dir, name[5:]+".incomplete")
+		mp := filepath.Join(src, "manifest.json")
+		var m Manifest
+		if b, err := os.ReadFile(mp); err == nil {
+			_ = json.Unmarshal(b, &m)
+		}
+		m.Status = StatusIncomplete
+		m.IncidentID = name[14:]
+		m.Errors = append(m.Errors, "agent stopped while this bundle was being persisted")
+		_ = writeJSON(mp, m)
+		if os.Rename(src, dst) == nil {
+			out = append(out, dst)
+		}
+	}
+	return out
+}

@@ -1,0 +1,4 @@
+[21:59:19] agent up; warmup 40s
+[21:59:59] inject: fio randwrite direct=1 iodepth=64 numjobs=4 size=2G for 45s
+[22:00:19] incident: d77ab424-566c-420f-b313-f88a2b702012 persisted 2.9 (id state detect_latency_s)
+verify_exit=0

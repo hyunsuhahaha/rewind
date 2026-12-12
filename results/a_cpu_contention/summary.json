@@ -1,0 +1,81 @@
+{
+  "incident_id": "7ea78ef5-71dc-449c-9ac4-3de7252790c0",
+  "status": "complete",
+  "trigger": {
+    "type": "cpu_saturation",
+    "signal": "runnable_per_cpu",
+    "observed": 3.42,
+    "threshold": 1.5,
+    "ts_wall": "2026-12-12T12:58:22.028Z"
+  },
+  "scope": {
+    "kind": "delayed_processes",
+    "basis": "recorded events in the last 5s before the trigger (Normal-Mode filtering applies)",
+    "items": [
+      {
+        "key": "pid:143371",
+        "label": "testapp",
+        "value": 6125.301,
+        "events": 540
+      },
+      {
+        "key": "pid:142117",
+        "label": "testapp",
+        "value": 5971.985,
+        "events": 532
+      },
+      {
+        "key": "pid:143834",
+        "label": "testapp",
+        "value": 5939.27,
+        "events": 525
+      },
+      {
+        "key": "pid:143993",
+        "label": "testapp",
+        "value": 5670.244,
+        "events": 491
+      },
+      {
+        "key": "pid:142158",
+        "label": "testapp",
+        "value": 5549.764,
+        "events": 513
+      }
+    ]
+  },
+  "pre_seconds": 44.022534041,
+  "pre_events": 38280,
+  "post_seconds": 30.003661895,
+  "post_events": 128043,
+  "end_reason": "capture_duration_elapsed",
+  "kernel_lost": {
+    "block": 0,
+    "sched": 0,
+    "tcp_retransmit": 0,
+    "tcp_state": 0
+  },
+  "userspace_dropped": 0,
+  "verdict": "candidate_identified",
+  "summary": "Most supported candidate: CPU contention (run-queue saturation) (weak, score 3). This is a ranked hypothesis based on correlated evidence, not a confirmed root cause.",
+  "candidates": [
+    {
+      "id": "cpu_contention",
+      "verdict": "weak",
+      "score": 3
+    },
+    {
+      "id": "disk_saturation",
+      "verdict": "not_supported",
+      "score": 0
+    },
+    {
+      "id": "tcp_loss",
+      "verdict": "not_supported",
+      "score": 0
+    }
+  ],
+  "verify_ok": true,
+  "related_signals": 1,
+  "bundle_bytes": 6526885
+}

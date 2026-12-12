@@ -1,0 +1,125 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+/*
+ * Shared definitions between the eBPF programs and the Go agent.
+ * The Go side decodes rw_event by fixed offsets (internal/event/record.go);
+ * any change here MUST bump EventSchemaVersion there.
+ */
+#ifndef __REWIND_H
+#define __REWIND_H
+
+#define RW_COMM_LEN 16
+#define RW_HIST_SLOTS 32
+
+/* event types */
+enum rw_event_type {
+	RW_EV_SCHED_LATENCY = 1,
+	RW_EV_BLOCK_LATENCY = 2,
+	RW_EV_TCP_RETRANS   = 3,
+	RW_EV_TCP_STATE     = 4,
+};
+
+/* sources (index into enable mask + stats block) */
+enum rw_source {
+	RW_SRC_SCHED     = 0,
+	RW_SRC_BLOCK     = 1,
+	RW_SRC_TCP_RETX  = 2,
+	RW_SRC_TCP_STATE = 3,
+	RW_SRC_MAX       = 4,
+};
+
+/* per-source counters: stats[src*RW_ST_PER_SRC + k] */
+enum rw_stat_kind {
+	RW_ST_SEEN        = 0, /* tracepoint fired and produced a measurement */
+	RW_ST_FILTERED    = 1, /* dropped by policy (below threshold, focus mismatch) */
+	RW_ST_SAMPLED_OUT = 2, /* below threshold and lost the sampling draw */
+	RW_ST_EMITTED     = 3, /* successfully submitted to the ring buffer */
+	RW_ST_LOST        = 4, /* bpf_ringbuf_reserve failed (kernel-side loss) */
+	RW_ST_PER_SRC     = 5,
+};
+
+/* extra counters after the per-source block */
+enum rw_stat_extra {
+	RW_ST_SCHED_ANOMALY   = 20, /* delay > 10s: stale entry / pid reuse, discarded */
+	RW_ST_BLOCK_NO_ISSUE  = 21, /* completion without a matching issue */
+	RW_ST_SCHED_DELAY_SUM = 22, /* sum of all measured sched delays (ns) */
+	RW_ST_BLOCK_LAT_SUM   = 23, /* sum of all measured block latencies (ns) */
+	RW_ST_MAX             = 24,
+};
+
+enum rw_sched_kind {
+	RW_SCHED_WAKEUP     = 1,
+	RW_SCHED_WAKEUP_NEW = 2,
+	RW_SCHED_PREEMPT    = 3, /* was running, preempted, re-queued while still runnable */
+};
+
+enum rw_block_issuer_src {
+	RW_ISSUER_INSERT = 1, /* task seen at block_rq_insert (closer to submitter) */
+	RW_ISSUER_ISSUE  = 2, /* task seen at block_rq_issue (often a kworker / plug flusher) */
+};
+
+struct rw_sched_payload {
+	__u64 delay_ns;
+	__u32 kind;
+	__u32 _pad;
+};
+
+struct rw_block_payload {
+	__u64 latency_ns;
+	__u64 sector;
+	__u32 dev;        /* kernel dev_t: major << 20 | minor */
+	__u32 nr_bytes;   /* bytes reported by block_rq_complete */
+	__u32 op;         /* REQ_OP_* (cmd_flags & REQ_OP_MASK) */
+	__u32 issuer_src; /* rw_block_issuer_src */
+	__u32 error;
+	__u32 _pad;
+};
+
+struct rw_tcp_payload {
+	__u64 skaddr;      /* kernel socket pointer, used only as an ephemeral id */
+	__u8  saddr[16];   /* IPv4 uses the first 4 bytes */
+	__u8  daddr[16];
+	__u16 sport;       /* host byte order */
+	__u16 dport;       /* host byte order */
+	__u8  family;      /* AF_INET=2, AF_INET6=10 */
+	__u8  state;       /* TCP state at retransmit / old state on transition */
+	__u8  newstate;    /* only for RW_EV_TCP_STATE */
+	__u8  _pad;
+};
+
+/*
+ * Fixed-size 104-byte record. Header fields describe the task the measurement
+ * is attributed to; see docs/limitations.md for what that means per type.
+ */
+struct rw_event {
+	__u64 ts_ns;          /* bpf_ktime_get_ns(): CLOCK_MONOTONIC */
+	__u64 cgroup_id;      /* cgroup v2 id (kernfs node id), 0 if unknown */
+	__u64 task_start_ns;  /* group leader start_time (monotonic ns) -> stable identity */
+	__u32 type;           /* rw_event_type */
+	__u32 cpu;
+	__u32 pid;            /* tgid */
+	__u32 tid;
+	char  comm[RW_COMM_LEN];
+	union {
+		struct rw_sched_payload sched;
+		struct rw_block_payload block;
+		struct rw_tcp_payload   tcp;
+	};
+};
+
+struct rw_config {
+	__u64 sched_thresh_ns;  /* always emit sched events with delay >= this */
+	__u64 block_thresh_ns;  /* always emit block events with latency >= this */
+	__u32 sched_sample_n;   /* below threshold: emit 1/N (0 = never) */
+	__u32 block_sample_n;
+	__u32 tcp_state_sample_n; /* emit 1/N of TCP state transitions (0 = never, 1 = all) */
+	__u32 enabled_mask;     /* bit per rw_source */
+	__u32 focus_tgid;       /* 0 = no focus; else only emit sched/block events of this tgid */
+	__u32 _pad;
+	__u64 focus_cgroup;     /* 0 = no focus; else only emit events of this cgroup */
+};
+
+struct rw_hist {
+	__u64 slots[RW_HIST_SLOTS]; /* log2(microseconds) buckets */
+};
+
+#endif

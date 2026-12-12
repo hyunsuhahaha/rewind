@@ -1,0 +1,10 @@
+# build outputs
+bin/
+web/node_modules/
+web/dist/
+# internal/api/dist is committed on purpose: go:embed needs it to build without npm
+
+# raw incident bundles (large, contain host process/IP snapshots); summaries are kept
+results/bundles/
+*.tmp
+.tmp-incident-*

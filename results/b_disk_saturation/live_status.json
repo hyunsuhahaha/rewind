@@ -1,0 +1,202 @@
+{
+  "trigger_rules": [
+    {
+      "name": "cpu_psi",
+      "signal": "psi_cpu_some_pct",
+      "threshold": 60,
+      "unit": "%",
+      "consecutive": 4,
+      "clear_ratio": 0.7,
+      "baseline_quantile": 0.9,
+      "baseline_factor": 1.2,
+      "baseline_window": 300,
+      "min_baseline": 30,
+      "ceiling": 95,
+      "enabled": true,
+      "effective_threshold": 95,
+      "baseline_quantile_value": 82.33,
+      "baseline_samples": 86,
+      "armed": true,
+      "consecutive_above": 0,
+      "ready": true,
+      "insensitive": true
+    },
+    {
+      "name": "cpu_saturation",
+      "signal": "runnable_per_cpu",
+      "threshold": 1.5,
+      "unit": "runnable/cpu",
+      "consecutive": 4,
+      "clear_ratio": 0.6,
+      "baseline_quantile": 0.9,
+      "baseline_factor": 1.2,
+      "baseline_window": 300,
+      "min_baseline": 30,
+      "enabled": true,
+      "effective_threshold": 1.5,
+      "baseline_quantile_value": 1.17,
+      "baseline_samples": 41,
+      "armed": false,
+      "consecutive_above": 0,
+      "ready": true,
+      "insensitive": false
+    },
+    {
+      "name": "disk_queue",
+      "signal": "disk_queue_depth",
+      "threshold": 8,
+      "unit": "requests in flight",
+      "consecutive": 3,
+      "clear_ratio": 0.5,
+      "baseline_quantile": 0.9,
+      "baseline_factor": 1.2,
+      "baseline_window": 300,
+      "min_baseline": 30,
+      "enabled": true,
+      "effective_threshold": 8,
+      "baseline_quantile_value": 0.01,
+      "baseline_samples": 39,
+      "armed": false,
+      "consecutive_above": 0,
+      "ready": true,
+      "insensitive": false
+    },
+    {
+      "name": "io_psi",
+      "signal": "psi_io_some_pct",
+      "threshold": 40,
+      "unit": "%",
+      "consecutive": 3,
+      "clear_ratio": 0.6,
+      "baseline_quantile": 0.9,
+      "baseline_factor": 1.2,
+      "baseline_window": 300,
+      "min_baseline": 30,
+      "ceiling": 95,
+      "enabled": true,
+      "effective_threshold": 40,
+      "baseline_quantile_value": 0.63,
+      "baseline_samples": 86,
+      "armed": true,
+      "consecutive_above": 0,
+      "ready": true,
+      "insensitive": false
+    },
+    {
+      "name": "sched_latency",
+      "signal": "sched_p99_le_us",
+      "threshold": 65536,
+      "unit": "us",
+      "consecutive": 4,
+      "clear_ratio": 0.5,
+      "min_count": 200,
+      "baseline_quantile": 0.9,
+      "baseline_factor": 1.2,
+      "baseline_window": 300,
+      "min_baseline": 30,
+      "enabled": true,
+      "effective_threshold": 65536,
+      "baseline_quantile_value": 16384,
+      "baseline_samples": 86,
+      "armed": true,
+      "consecutive_above": 0,
+      "ready": true,
+      "insensitive": false
+    },
+    {
+      "name": "block_latency",
+      "signal": "block_p99_le_us",
+      "threshold": 65536,
+      "unit": "us",
+      "consecutive": 3,
+      "clear_ratio": 0.5,
+      "min_count": 20,
+      "baseline_quantile": 0.9,
+      "baseline_factor": 1.2,
+      "baseline_window": 300,
+      "min_baseline": 30,
+      "enabled": true,
+      "effective_threshold": 65536,
+      "baseline_quantile_value": 8192,
+      "baseline_samples": 49,
+      "armed": true,
+      "consecutive_above": 0,
+      "ready": true,
+      "insensitive": false
+    },
+    {
+      "name": "tcp_retransmit",
+      "signal": "tcp_retransmit_per_s",
+      "threshold": 20,
+      "unit": "events/s",
+      "consecutive": 3,
+      "clear_ratio": 0.3,
+      "baseline_quantile": 0.9,
+      "baseline_factor": 1.2,
+      "baseline_window": 300,
+      "min_baseline": 30,
+      "enabled": true,
+      "effective_threshold": 20,
+      "baseline_quantile_value": 0,
+      "baseline_samples": 86,
+      "armed": true,
+      "consecutive_above": 0,
+      "ready": true,
+      "insensitive": false
+    }
+  ],
+  "incidents": [
+    {
+      "id": "d77ab424-566c-420f-b313-f88a2b702012",
+      "trigger_type": "disk_queue",
+      "trigger_wall": "2026-12-12T13:00:02.795Z",
+      "state": "persisted",
+      "dir": "/var/lib/rewind-exp/b_disk_saturation/incident-d77ab424-566c-420f-b313-f88a2b702012",
+      "capture_seconds": 7.994449052,
+      "persist_seconds": 8.742565637,
+      "bundle_bytes": 11760992
+    }
+  ],
+  "trigger_counts": {
+    "cpu_saturation": 1,
+    "disk_queue": 1
+  },
+  "adaptations": [
+    {
+      "ts_mono_ns": 15868382344328,
+      "ts_wall": "2026-12-12T13:00:03.796294422Z",
+      "level": 1,
+      "reason": "emitted 85469 ev/s > budget 40000"
+    },
+    {
+      "ts_mono_ns": 15869382441797,
+      "ts_wall": "2026-12-12T13:00:04.796391897Z",
+      "level": 2,
+      "reason": "emitted 55782 ev/s > budget 40000"
+    },
+    {
+      "ts_mono_ns": 15872391175923,
+      "ts_wall": "2026-12-12T13:00:07.805126381Z",
+      "level": 3,
+      "reason": "emitted 43605 ev/s > budget 40000"
+    },
+    {
+      "ts_mono_ns": 15885380987233,
+      "ts_wall": "2026-12-12T13:00:20.834615305Z",
+      "level": 2,
+      "reason": "load fell to 17 ev/s; relaxing one level"
+    },
+    {
+      "ts_mono_ns": 15895381525330,
+      "ts_wall": "2026-12-12T13:00:30.835153396Z",
+      "level": 1,
+      "reason": "load fell to 115 ev/s; relaxing one level"
+    },
+    {
+      "ts_mono_ns": 15905381256614,
+      "ts_wall": "2026-12-12T13:00:40.875520934Z",
+      "level": 0,
+      "reason": "load fell to 680 ev/s; relaxing one level"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+time=2026-12-12T22:00:52.901+09:00 level=INFO msg="rewind agent running" listen=127.0.0.1:9290 bundles=/var/lib/rewind-exp/c_tcp_loss policy=capture-v1 trigger_policy=trig-9811ce2f continuous=false
+time=2026-12-12T22:01:36.936+09:00 level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-12T22:01:36.937+09:00 level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-12T22:01:36.937+09:00 level=INFO msg="incident started" id=bb30cb52-91db-4937-9a93-dc8196dd9473 trigger=tcp_retransmit pre_events=34415 pre_seconds=44.011993616 category=network
+time=2026-12-12T22:01:36.937+09:00 level=INFO msg=trigger type=tcp_retransmit observed=48 threshold=20 accepted=true reason=""
+time=2026-12-12T22:01:37.936+09:00 level=INFO msg=trigger type=cpu_psi observed=72.33 threshold=60 accepted=false reason="incident already capturing on this node; recorded as related signal"
+time=2026-12-12T22:02:07.979+09:00 level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-12T22:02:08.576+09:00 level=INFO msg="incident persisted" id=bb30cb52-91db-4937-9a93-dc8196dd9473 state=persisted dir=/var/lib/rewind-exp/c_tcp_loss/incident-bb30cb52-91db-4937-9a93-dc8196dd9473 bytes=2420092 seconds=0.596928655 err=<nil>
+time=2026-12-12T22:02:08.579+09:00 level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-12T22:02:38.025+09:00 level=INFO msg=trigger type=cpu_psi observed=75.4 threshold=60 accepted=false reason="node is in cooldown; recorded as late related signal of the previous incident"

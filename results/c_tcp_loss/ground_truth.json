@@ -1,0 +1,1 @@
+{"injected_at_unix": 1797080494.002000059, "injector": "tc netem loss 8% delay 10ms on rwveth0 (10.203.0.1 -> 10.203.0.2:9500)", "detect_latency_s": 2.9, "expected_category": "network"}

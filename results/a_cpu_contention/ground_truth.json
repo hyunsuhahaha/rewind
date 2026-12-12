@@ -1,0 +1,1 @@
+{"injected_at_unix": 1797080298.101123572, "injector": "stress-ng --cpu 24", "detect_latency_s": 3.9, "expected_category": "cpu"}

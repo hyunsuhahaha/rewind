@@ -1,0 +1,14 @@
+=== a_cpu_contention
+exit=0
+=== b_disk_saturation
+exit=0
+=== c_tcp_loss
+exit=0
+=== d_observer_overload
+exit=0
+
+=== scorecard
+a_cpu_contention: trigger=cpu_saturation detect=3.9s pre=44.0s/38280ev post=30.0s top=cpu_contention(weak) correct=True verify=True false_pos_before_injection=0 lost=0
+b_disk_saturation: trigger=disk_queue detect=2.9s pre=43.0s/34833ev post=8.0s top=disk_saturation(weak) correct=True verify=True false_pos_before_injection=0 lost=0
+c_tcp_loss: trigger=tcp_retransmit detect=2.9s pre=44.0s/34415ev post=31.0s top=tcp_loss(supported) correct=True verify=True false_pos_before_injection=0 lost=0
+d_observer_overload: trigger=manual detect=Nones pre=82.7s/234582ev post=15.4s top=cpu_contention(weak) correct=True verify=True false_pos_before_injection=0 lost=0

@@ -1,0 +1,31 @@
+image:
+  repository: rewind
+  tag: 0.1.0-mvp
+  pullPolicy: IfNotPresent
+
+# Capture policy (JSON, same schema as `rewind agent --print-policy`). Empty = built-in defaults.
+policy: ""
+
+agent:
+  ringbufMB: 8
+  preMB: 32
+  postMB: 32
+  retention: 120s
+  maxTotalMB: 1024
+  maxIncidentMB: 128
+  minFreeMB: 1024
+
+storage:
+  hostPath: /var/lib/rewind/bundles
+
+resources:
+  requests: { cpu: 50m, memory: 128Mi }
+  limits: { cpu: 500m, memory: 256Mi }   # rolling buffers are 64 MiB fixed; BPF maps are kernel memory
+
+service:
+  port: 9090
+
+tolerations:
+  - operator: Exists
+nodeSelector:
+  kubernetes.io/os: linux

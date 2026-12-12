@@ -1,0 +1,85 @@
+{
+  "adaptations": [
+    {
+      "ts_mono_ns": 16030815455666,
+      "ts_wall": "2026-12-12T13:02:46.465306602Z",
+      "level": 1,
+      "reason": "emitted 19028 ev/s > budget 5000"
+    },
+    {
+      "ts_mono_ns": 16031814947563,
+      "ts_wall": "2026-12-12T13:02:47.464798479Z",
+      "level": 2,
+      "reason": "emitted 5194 ev/s > budget 5000"
+    },
+    {
+      "ts_mono_ns": 16050815214878,
+      "ts_wall": "2026-12-12T13:03:06.465065779Z",
+      "level": 3,
+      "reason": "emitted 5880 ev/s > budget 5000"
+    },
+    {
+      "ts_mono_ns": 16070819808649,
+      "ts_wall": "2026-12-12T13:03:26.505995995Z",
+      "level": 4,
+      "reason": "emitted 15306 ev/s > budget 5000"
+    },
+    {
+      "ts_mono_ns": 16071814982125,
+      "ts_wall": "2026-12-12T13:03:27.501169491Z",
+      "level": 5,
+      "reason": "emitted 5406 ev/s > budget 5000"
+    },
+    {
+      "ts_mono_ns": 16120833013633,
+      "ts_wall": "2026-12-12T13:04:16.592865002Z",
+      "level": 4,
+      "reason": "load fell to 3150 ev/s; relaxing one level"
+    },
+    {
+      "ts_mono_ns": 16127814745817,
+      "ts_wall": "2026-12-12T13:04:23.574597181Z",
+      "level": 5,
+      "reason": "emitted 7664 ev/s > budget 5000"
+    },
+    {
+      "ts_mono_ns": 16141814926936,
+      "ts_wall": "2026-12-12T13:04:37.574778276Z",
+      "level": 4,
+      "reason": "load fell to 922 ev/s; relaxing one level"
+    },
+    {
+      "ts_mono_ns": 16151814473262,
+      "ts_wall": "2026-12-12T13:04:47.612087355Z",
+      "level": 3,
+      "reason": "load fell to 1242 ev/s; relaxing one level"
+    }
+  ],
+  "rolling": {
+    "ring_bytes": 5765760,
+    "ring_events": 55006,
+    "owned_by_incident_bytes": 0,
+    "allocated_bytes": 34603008,
+    "budget_bytes": 67108864,
+    "oldest_ts_mono_ns": 16126815967316,
+    "newest_ts_mono_ns": 16164658563469,
+    "appended_total": 361400,
+    "evicted_events_total": 0,
+    "evicted_by_age_events_total": 0,
+    "evicted_by_budget_events_total": 0,
+    "dropped_no_chunk_total": 0,
+    "post_budget_dropped_total": 0,
+    "capturing": false,
+    "post_events": 0,
+    "post_bytes": 0,
+    "retained_seconds": 37.842596153
+  },
+  "map_memlock": {
+    "events": 1065368,
+    "hists": 6544,
+    "rq_infos": 1049856,
+    "rw_cfg": 432,
+    "sched_start": 1443072,
+    "stats": 2880
+  }
+}

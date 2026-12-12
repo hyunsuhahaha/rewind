@@ -1,0 +1,95 @@
+{{- if .Values.policy }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-policy
+data:
+  policy.json: {{ .Values.policy | quote }}
+---
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}
+automountServiceAccountToken: false   # the agent does not call the Kubernetes API (yet)
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ .Release.Name }}
+  labels: { app.kubernetes.io/name: rewind }
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/name: rewind }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: rewind }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "{{ .Values.service.port }}"
+    spec:
+      serviceAccountName: {{ .Release.Name }}
+      hostPID: true            # /proc of the host: per-process CPU, PSI, task identity
+      tolerations: {{- toYaml .Values.tolerations | nindent 8 }}
+      nodeSelector: {{- toYaml .Values.nodeSelector | nindent 8 }}
+      containers:
+        - name: agent
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - agent
+            - --bundle-dir=/var/lib/rewind/bundles
+            - --listen=0.0.0.0:{{ .Values.service.port }}
+            - --ringbuf-mb={{ .Values.agent.ringbufMB }}
+            - --pre-mb={{ .Values.agent.preMB }}
+            - --post-mb={{ .Values.agent.postMB }}
+            - --retention={{ .Values.agent.retention }}
+            - --max-total-mb={{ .Values.agent.maxTotalMB }}
+            - --max-incident-mb={{ .Values.agent.maxIncidentMB }}
+            - --min-free-mb={{ .Values.agent.minFreeMB }}
+            {{- if .Values.policy }}
+            - --policy=/etc/rewind/policy.json
+            {{- end }}
+          env:
+            - name: REWIND_NODE_ID
+              valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+          securityContext:
+            privileged: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+              # BPF: load programs/maps; PERFMON: tracing attach; SYS_RESOURCE: memlock on < 5.11
+              add: ["BPF", "PERFMON", "SYS_RESOURCE"]
+          ports:
+            - { name: http, containerPort: {{ .Values.service.port }} }
+          readinessProbe:
+            httpGet: { path: /api/status, port: http }
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - { name: bundles, mountPath: /var/lib/rewind/bundles }
+            - { name: btf, mountPath: /sys/kernel/btf, readOnly: true }
+            - { name: tracing, mountPath: /sys/kernel/tracing, readOnly: true }
+            {{- if .Values.policy }}
+            - { name: policy, mountPath: /etc/rewind, readOnly: true }
+            {{- end }}
+      volumes:
+        - name: bundles
+          hostPath: { path: {{ .Values.storage.hostPath }}, type: DirectoryOrCreate }
+        - name: btf
+          hostPath: { path: /sys/kernel/btf }
+        - name: tracing
+          hostPath: { path: /sys/kernel/tracing }
+        {{- if .Values.policy }}
+        - name: policy
+          configMap: { name: {{ .Release.Name }}-policy }
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  clusterIP: None   # per-node agents; bundles are node-local
+  selector: { app.kubernetes.io/name: rewind }
+  ports:
+    - { name: http, port: {{ .Values.service.port }}, targetPort: http }

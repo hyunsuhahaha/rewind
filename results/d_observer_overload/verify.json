@@ -1,0 +1,71 @@
+{
+  "incident_id": "af4ed9de-be66-4ade-95a1-7077000e86f3",
+  "ok": true,
+  "checks": [
+    {
+      "name": "status",
+      "ok": true,
+      "detail": "complete"
+    },
+    {
+      "name": "checksum:pre-events.jsonl.gz",
+      "ok": true,
+      "detail": "bytes=7889966 sha256=670b45a38836…"
+    },
+    {
+      "name": "checksum:post-events.jsonl.gz",
+      "ok": true,
+      "detail": "bytes=2830986 sha256=2d9415d9660b…"
+    },
+    {
+      "name": "checksum:metrics.json",
+      "ok": true,
+      "detail": "bytes=284464 sha256=0570d5dafbb0…"
+    },
+    {
+      "name": "checksum:capture-stats.json",
+      "ok": true,
+      "detail": "bytes=3331 sha256=1479c8e5d29c…"
+    },
+    {
+      "name": "checksum:analysis.json",
+      "ok": true,
+      "detail": "bytes=34442 sha256=5e27b85ae783…"
+    },
+    {
+      "name": "count:pre-events.jsonl.gz",
+      "ok": true,
+      "detail": "raw=234582 manifest=234582"
+    },
+    {
+      "name": "window:pre-events.jsonl.gz",
+      "ok": true,
+      "detail": "0 events outside [from,to]"
+    },
+    {
+      "name": "order:pre-events.jsonl.gz",
+      "ok": true,
+      "detail": "0 out-of-order events"
+    },
+    {
+      "name": "count:post-events.jsonl.gz",
+      "ok": true,
+      "detail": "raw=71812 manifest=71812"
+    },
+    {
+      "name": "window:post-events.jsonl.gz",
+      "ok": true,
+      "detail": "0 events outside [from,to]"
+    },
+    {
+      "name": "order:post-events.jsonl.gz",
+      "ok": true,
+      "detail": "0 out-of-order events"
+    },
+    {
+      "name": "aggregate:emitted\u003c=seen",
+      "ok": true,
+      "detail": "emitted=282675 seen=57197624 (per-second kernel counters)"
+    }
+  ]
+}

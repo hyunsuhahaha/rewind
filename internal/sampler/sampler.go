@@ -1,0 +1,285 @@
+// Package sampler builds one compact per-second Sample from kernel
+// histograms/counters and procfs. Samples are the always-on, low-cost
+// baseline evidence: even events that were filtered out in Normal Mode are
+// represented in the per-second histograms, so a bundle can show what
+// "normal" looked like before the trigger.
+package sampler
+
+import (
+	"math"
+	"sync"
+
+	"rewind/internal/event"
+	"rewind/internal/kbpf"
+	"rewind/internal/sysinfo"
+)
+
+type HistSummary struct {
+	Count uint64 `json:"count"`
+	// Percentiles are bucket UPPER BOUNDS of a log2(us) histogram, i.e.
+	// "p99 <= X us". They are not exact values.
+	P50Us   float64  `json:"p50_le_us"`
+	P90Us   float64  `json:"p90_le_us"`
+	P99Us   float64  `json:"p99_le_us"`
+	MaxUs   float64  `json:"max_le_us"`
+	MeanUs  float64  `json:"mean_us"`
+	Buckets []uint64 `json:"buckets,omitempty"`
+}
+
+type SourceDelta struct {
+	Seen       uint64 `json:"seen"`
+	Filtered   uint64 `json:"filtered"`
+	SampledOut uint64 `json:"sampled_out"`
+	Emitted    uint64 `json:"emitted"`
+	Lost       uint64 `json:"lost"`
+}
+
+type Sample struct {
+	TsMonoNs    uint64  `json:"ts_mono_ns"`
+	TsWall      string  `json:"ts_wall"`
+	IntervalSec float64 `json:"interval_s"`
+	Mode        string  `json:"mode"`
+
+	CPUUtil   float64 `json:"cpu_util"` // fraction of all CPUs busy (0..1)
+	CPUSteal  float64 `json:"cpu_steal"`
+	// RunnablePerCPU: instantaneous runnable tasks (excluding the sampler) per CPU.
+	// >1 means tasks are queueing for CPUs. A point sample, so debounced by rules.
+	RunnablePerCPU float64 `json:"runnable_per_cpu"`
+	// Busiest whole disk (by average queue depth) over the interval, from /proc/diskstats.
+	// Queue depth catches saturation that I/O PSI misses: async I/O (libaio/io_uring)
+	// submitters do not sleep in io_schedule, so they never register as I/O stalls.
+	DiskQueue  float64 `json:"disk_queue_depth"`
+	DiskUtil   float64 `json:"disk_util"`
+	DiskIOPS   float64 `json:"disk_iops"`
+	DiskDevice string  `json:"disk_device,omitempty"`
+	CPUSome   float64 `json:"psi_cpu_some_pct"` // % of interval with >=1 task stalled on CPU
+	IOSome    float64 `json:"psi_io_some_pct"`
+	IOFull    float64 `json:"psi_io_full_pct"`
+	MemSome   float64 `json:"psi_mem_some_pct"`
+	CPUAvg10  float64 `json:"psi_cpu_some_avg10"`
+	IOAvg10   float64 `json:"psi_io_some_avg10"`
+
+	Sched HistSummary `json:"sched_delay"`
+	Block HistSummary `json:"block_latency"`
+
+	TCPRetxEvents  uint64  `json:"tcp_retransmit_events"`
+	TCPStateEvents uint64  `json:"tcp_state_events"`
+	TCPOutSegs     uint64  `json:"tcp_out_segs"`
+	TCPRetransSegs uint64  `json:"tcp_retrans_segs"`
+	RetransRatio   float64 `json:"tcp_retrans_ratio"`
+
+	Sources map[string]SourceDelta `json:"kernel_sources"`
+	TopCPU  []sysinfo.TopProc      `json:"top_cpu,omitempty"`
+	TopComm []sysinfo.CommShare    `json:"top_comm,omitempty"`
+}
+
+type KernelReader interface {
+	ReadStats() (kbpf.Stats, error)
+	ReadHists() (kbpf.Hists, error)
+}
+
+type Sampler struct {
+	k      KernelReader
+	ncpu   int
+	clock  *event.ClockMap
+	mu     sync.Mutex
+	ring   []Sample
+	max    int
+
+	prevMono   uint64
+	prevStats  kbpf.Stats
+	prevHists  kbpf.Hists
+	prevCPU    sysinfo.CPUTimes
+	prevDisk   map[string]sysinfo.DiskStat
+	prevPSI    [3]sysinfo.PSI
+	prevTCP    sysinfo.TCPCounters
+	prevProcs  []sysinfo.ProcCPU
+	prevProcAt uint64
+	curProcs   []sysinfo.ProcCPU
+	ticks      int
+	init       bool
+
+	// Last full kernel stats (cumulative) for metrics export.
+	LastStats kbpf.Stats
+}
+
+func New(k KernelReader, ncpu, keep int, clock *event.ClockMap) *Sampler {
+	return &Sampler{k: k, ncpu: ncpu, max: keep, clock: clock}
+}
+
+var psiRes = [3]string{"cpu", "io", "memory"}
+
+func pct(deltaUs uint64, sec float64) float64 {
+	if sec <= 0 {
+		return 0
+	}
+	v := float64(deltaUs) / 1e6 / sec * 100
+	return math.Min(100, round2(v))
+}
+
+func round2(f float64) float64 { return math.Round(f*100) / 100 }
+
+// Summarize turns a per-interval log2(us) histogram into a summary.
+func Summarize(b [kbpf.HistSlots]uint64, sumNs uint64, keepBuckets bool) HistSummary {
+	var h HistSummary
+	for _, v := range b {
+		h.Count += v
+	}
+	if h.Count == 0 {
+		return h
+	}
+	upper := func(slot int) float64 {
+		if slot == 0 {
+			return 1
+		}
+		return math.Pow(2, float64(slot))
+	}
+	q := func(p float64) float64 {
+		target := uint64(math.Ceil(p * float64(h.Count)))
+		var acc uint64
+		for i, v := range b {
+			acc += v
+			if acc >= target {
+				return upper(i)
+			}
+		}
+		return upper(len(b) - 1)
+	}
+	h.P50Us, h.P90Us, h.P99Us = q(0.50), q(0.90), q(0.99)
+	for i := len(b) - 1; i >= 0; i-- {
+		if b[i] > 0 {
+			h.MaxUs = upper(i)
+			break
+		}
+	}
+	h.MeanUs = round2(float64(sumNs) / float64(h.Count) / 1000)
+	if keepBuckets {
+		h.Buckets = append([]uint64(nil), b[:]...)
+	}
+	return h
+}
+
+// Tick takes one sample. scanProcs controls the (more expensive) process scan.
+func (s *Sampler) Tick(mode string, scanProcs bool) (Sample, bool) {
+	now := event.MonoNow()
+	st, err1 := s.k.ReadStats()
+	hs, err2 := s.k.ReadHists()
+	if err1 != nil || err2 != nil {
+		return Sample{}, false
+	}
+	s.LastStats = st
+	cpu, _ := sysinfo.ReadCPUTimes()
+	var psi [3]sysinfo.PSI
+	for i, r := range psiRes {
+		psi[i], _ = sysinfo.ReadPSI(r)
+	}
+	tcp, _ := sysinfo.ReadTCPCounters()
+	disks, _ := sysinfo.ReadDiskStats()
+	if scanProcs {
+		s.curProcs = sysinfo.ScanProcs(s.curProcs)
+	}
+
+	defer func() {
+		s.prevMono, s.prevStats, s.prevHists, s.prevCPU, s.prevPSI, s.prevTCP = now, st, hs, cpu, psi, tcp
+		s.prevDisk = make(map[string]sysinfo.DiskStat, len(disks))
+		for _, d := range disks {
+			s.prevDisk[d.Name] = d
+		}
+		if scanProcs {
+			s.prevProcs, s.curProcs = s.curProcs, s.prevProcs
+			s.prevProcAt = now
+		}
+		s.init = true
+	}()
+	if !s.init {
+		return Sample{}, false
+	}
+	sec := float64(now-s.prevMono) / 1e9
+	smp := Sample{TsMonoNs: now, IntervalSec: round2(sec), Mode: mode, Sources: map[string]SourceDelta{}}
+	if s.clock != nil {
+		cp := event.Observe()
+		s.clock.Add(cp)
+		smp.TsWall = cp.Wall.UTC().Format("2006-01-02T15:04:05.000Z07:00")
+	}
+	if dt := cpu.Total - s.prevCPU.Total; dt > 0 {
+		smp.CPUUtil = round2(float64(cpu.Busy-s.prevCPU.Busy) / float64(dt))
+		smp.CPUSteal = round2(float64(cpu.Steal-s.prevCPU.Steal) / float64(dt))
+	}
+	for _, d := range disks {
+		p, ok := s.prevDisk[d.Name]
+		if !ok || d.QueueTimeMs < p.QueueTimeMs || d.IOTicksMs < p.IOTicksMs {
+			continue
+		}
+		q := float64(d.QueueTimeMs-p.QueueTimeMs) / (sec * 1000)
+		if q > smp.DiskQueue || smp.DiskDevice == "" {
+			smp.DiskQueue, smp.DiskDevice = round2(q), d.Name
+			smp.DiskUtil = round2(min(1, float64(d.IOTicksMs-p.IOTicksMs)/(sec*1000)))
+			smp.DiskIOPS = round2(float64(d.IOs-p.IOs) / sec)
+		}
+	}
+	if cpu.ProcsRunning > 0 {
+		smp.RunnablePerCPU = round2(float64(cpu.ProcsRunning-1) / float64(max(1, s.ncpu)))
+	}
+	smp.CPUSome = pct(psi[0].SomeTotalUs-s.prevPSI[0].SomeTotalUs, sec)
+	smp.IOSome = pct(psi[1].SomeTotalUs-s.prevPSI[1].SomeTotalUs, sec)
+	smp.IOFull = pct(psi[1].FullTotalUs-s.prevPSI[1].FullTotalUs, sec)
+	smp.MemSome = pct(psi[2].SomeTotalUs-s.prevPSI[2].SomeTotalUs, sec)
+	smp.CPUAvg10, smp.IOAvg10 = psi[0].SomeAvg10, psi[1].SomeAvg10
+
+	var d [2][kbpf.HistSlots]uint64
+	for k := 0; k < 2; k++ {
+		for i := range d[k] {
+			d[k][i] = hs[k][i] - s.prevHists[k][i]
+		}
+	}
+	smp.Sched = Summarize(d[0], st[kbpf.StSchedDelaySum]-s.prevStats[kbpf.StSchedDelaySum], true)
+	smp.Block = Summarize(d[1], st[kbpf.StBlockLatSum]-s.prevStats[kbpf.StBlockLatSum], true)
+
+	for src := 0; src < kbpf.SrcMax; src++ {
+		g := func(kind int) uint64 { return st.Get(src, kind) - s.prevStats.Get(src, kind) }
+		smp.Sources[kbpf.SrcNames[src]] = SourceDelta{Seen: g(kbpf.StSeen), Filtered: g(kbpf.StFiltered),
+			SampledOut: g(kbpf.StSampledOut), Emitted: g(kbpf.StEmitted), Lost: g(kbpf.StLost)}
+	}
+	smp.TCPRetxEvents = st.Get(kbpf.SrcTCPRetx, kbpf.StSeen) - s.prevStats.Get(kbpf.SrcTCPRetx, kbpf.StSeen)
+	smp.TCPStateEvents = st.Get(kbpf.SrcTCPState, kbpf.StSeen) - s.prevStats.Get(kbpf.SrcTCPState, kbpf.StSeen)
+	smp.TCPOutSegs = tcp.OutSegs - s.prevTCP.OutSegs
+	smp.TCPRetransSegs = tcp.RetransSegs - s.prevTCP.RetransSegs
+	if smp.TCPOutSegs > 0 {
+		smp.RetransRatio = math.Round(float64(smp.TCPRetransSegs)/float64(smp.TCPOutSegs)*1e4) / 1e4
+	}
+	if scanProcs && s.prevProcAt != 0 {
+		el := float64(now-s.prevProcAt) / 1e9
+		smp.TopCPU = sysinfo.TopCPU(s.prevProcs, s.curProcs, el, 8)
+		smp.TopComm = sysinfo.TopComm(s.prevProcs, s.curProcs, el, 8)
+	}
+
+	s.mu.Lock()
+	s.ring = append(s.ring, smp)
+	if len(s.ring) > s.max {
+		s.ring = append(s.ring[:0], s.ring[len(s.ring)-s.max:]...)
+	}
+	s.mu.Unlock()
+	return smp, true
+}
+
+// Range returns samples with from <= ts <= to.
+func (s *Sampler) Range(from, to uint64) []Sample {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Sample
+	for _, x := range s.ring {
+		if x.TsMonoNs >= from && x.TsMonoNs <= to {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+func (s *Sampler) Last() (Sample, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.ring) == 0 {
+		return Sample{}, false
+	}
+	return s.ring[len(s.ring)-1], true
+}

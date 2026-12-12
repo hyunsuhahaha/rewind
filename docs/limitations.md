@@ -1,0 +1,45 @@
+# 관측 한계와 해석 주의사항
+
+REWIND가 기록하는 증거가 **무엇을 의미하고 무엇을 의미하지 않는지**를 정리한다. 분석 엔진과 대시보드는 같은 내용을 incident마다 고지한다.
+
+## 이벤트 의미
+
+| 이벤트 | 측정하는 것 | 측정하지 않는 것 | pid/comm의 의미 |
+|---|---|---|---|
+| `sched_latency` | runnable(wakeup·wakeup_new·선점 후 재대기)이 된 순간부터 CPU에서 실행되기까지 | lock·I/O로 인한 sleep 시간, CFS throttling 시간(별도 지표) | 지연된 태스크 자신 |
+| `block_latency` | block request의 issue→complete | 애플리케이션 관점의 I/O 대기(페이지 캐시, fs 락, writeback 대기 포함) | `rq_insert` 시점의 태스크(대개 제출자), 없으면 `rq_issue` 시점(kworker/flusher일 수 있음) |
+| `tcp_retransmit` | 커널이 세그먼트를 재전송한 사실 | 손실 위치(로컬 qdisc/NIC, 경로, 원격), 방화벽 문제 여부 | 타이머/softirq가 **끼어든** 태스크. 소켓 소유자가 아님 |
+| `tcp_state` | TCP 상태 전이 | 전이 사유 | 위와 같음 |
+
+## 데이터 커버리지
+- **Normal Mode의 선별 기록**: 장애 이전 개별 이벤트는 임계값(sched 5 ms, block 10 ms) 이상인 것과 1-in-N 샘플만 있다. 임계값 미만 이벤트가 없다고 해서 그런 일이 없었던 게 아니다. 초당 히스토그램(`metrics.json`)이 전체 측정을 낮은 해상도로 대신 보여준다.
+- **장애 이후 관측으로 이전 상황을 추정하지 않는다**: 분석 엔진의 기준선은 trigger 10초 이전 sample로만 계산한다.
+- **보존 범위는 이벤트 발생률에 따라 달라진다**: 32 MiB / 104 B ≈ 32만 이벤트, 최대 120초다. 실제 범위는 manifest `observation.pre`의 `seconds`와 `events`에 기록한다.
+- **히스토그램 백분위는 log2 버킷 상한값**이다(`p99_le_us`). 정확한 값이 아니라 "p99 ≤ X"라는 의미다.
+- **유실 구분**: 커널 ringbuf 유실(`kernel_ringbuf_lost`), 정책 필터(`kernel_policy_filtered`), 의도적 샘플링(`kernel_sampled_out`), 사용자 공간 drop(`userspace_dropped`, `post_budget_dropped`), 정상 ageing(`history_evicted`)을 따로 센다. 앞의 것만 "실패"다.
+- 커널 카운터는 per-second sample 단위로 집계하므로 윈도 경계에서 ±1초 오차가 있다.
+
+## 시간·식별자
+- 단일 노드 timeline만 보장한다. 노드 간 전역 순서는 보장하지 않는다.
+- wall clock은 1초 주기 (mono, wall) 쌍으로 변환하므로, wall clock이 step되면 그 이후 이벤트만 영향을 받는다.
+- pid만으로는 프로세스를 식별하지 않는다. `(boot_id, pid, task_start_ns)`를 사용한다.
+
+## 인과
+- 분석 결과는 **상관관계에 근거한 가설의 순위**이고, 원인 확정이 아니다. "top CPU consumer"가 지연의 원인이라는 증거는 없다.
+- 지지하는 측정 증거가 없으면 `Unknown`이다.
+
+## 자원·운영
+- 에이전트가 종료되거나 노드가 죽으면 메모리 안의 이력(아직 번들이 안 된 것)은 사라진다.
+- 디스크 여유가 `min_free`(1 GiB 또는 10%) 미만이면 번들을 만들지 않는다(애플리케이션 우선). 이 경우 `incident_persist_failures_total`과 status의 `skipped_low_disk`로 드러난다.
+- 같은 노드에서 동시에 진행되는 incident는 1개뿐이다. 진행 중이나 cooldown 중의 신호는 관련 신호로만 기록하고, 별도 번들을 만들지 않는다.
+- Agent RSS에는 BPF map 메모리(ringbuf 8 MiB 등, `rewind_bpf_map_memlock_bytes`)가 포함되지 않는다. 전체 관측 비용은 둘을 합쳐서 봐야 한다.
+
+## 검증 환경
+- WSL2(커널 6.6, Hyper-V 경량 VM)에서 검증했다. 가상 디스크라서 block latency 절대값은 물리 장비와 다르다. 다른 WSL 배포판과 커널을 공유하므로 배경 부하가 결과에 섞여 있다(design.md §4).
+- 실제 Kubernetes 노드, 물리 서버, 다른 커널 버전(5.x)에서는 아직 검증하지 않았다.
+
+## 실험으로 확인한 신호 한계
+
+- **I/O PSI는 비동기 I/O 포화를 보지 못한다.** libaio/io_uring 제출자와 writeback은 io_schedule에서 잠들지 않는다. 실험 B에서 디스크가 100% 바쁘고 큐 깊이가 약 60이었는데도 I/O PSI는 1% 미만이었다. 그래서 `/proc/diskstats` 큐 깊이를 함께 쓴다.
+- **CPU PSI는 소음이 많은 호스트에서 판별력을 잃는다.** WSL2 측정 환경의 유휴 PSI 중앙값은 40~80%였다. 상한(95)에 막히면 rule을 `insensitive`로 표시하고 `runnable_per_cpu`를 쓴다.
+- **ringbuf 전달 지연.** freeze 직전에 커널이 타임스탬프를 찍은 이벤트가 freeze 뒤에 읽힐 수 있다. 저장할 때 커널 타임스탬프로 pre/post를 재분할하고, 옮긴 개수를 기록한다.

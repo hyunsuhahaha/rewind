@@ -1,0 +1,390 @@
+{
+  "reps": 5,
+  "conditions": {
+    "none": {
+      "throughput": {
+        "median": 30620.5,
+        "min": 28649.6,
+        "max": 33012.7,
+        "stdev": 1750.6331
+      },
+      "p50_us": {
+        "median": 751.0,
+        "min": 732.0,
+        "max": 768.0,
+        "stdev": 14.9265
+      },
+      "p95_us": {
+        "median": 2928.0,
+        "min": 2395.0,
+        "max": 3420.0,
+        "stdev": 389.7991
+      },
+      "p99_us": {
+        "median": 6159.0,
+        "min": 5363.0,
+        "max": 7111.0,
+        "stdev": 707.5585
+      },
+      "agent_cpu_cores": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "stdev": 0.0
+      },
+      "agent_rss_max_mb": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "stdev": 0.0
+      },
+      "bpf_map_mb": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "stdev": 0.0
+      },
+      "disk_write_mb": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "stdev": 0.0
+      },
+      "seen": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "stdev": 0.0
+      },
+      "emitted": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "stdev": 0.0
+      },
+      "lost": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "stdev": 0.0
+      },
+      "loss_rate": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "stdev": 0.0
+      },
+      "history_s": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "stdev": 0.0
+      },
+      "persist_s": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "stdev": 0.0
+      },
+      "bundle_mb": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "stdev": 0.0
+      }
+    },
+    "normal": {
+      "throughput": {
+        "median": 29399.7,
+        "min": 24466.3,
+        "max": 33342.7,
+        "stdev": 3379.9385
+      },
+      "p50_us": {
+        "median": 767.0,
+        "min": 729.0,
+        "max": 810.0,
+        "stdev": 30.6056
+      },
+      "p95_us": {
+        "median": 3115.0,
+        "min": 2326.0,
+        "max": 4402.0,
+        "stdev": 789.0144
+      },
+      "p99_us": {
+        "median": 6522.0,
+        "min": 5322.0,
+        "max": 9540.0,
+        "stdev": 1682.7523
+      },
+      "agent_cpu_cores": {
+        "median": 0.0493,
+        "min": 0.0348,
+        "max": 0.0652,
+        "stdev": 0.0122
+      },
+      "agent_rss_max_mb": {
+        "median": 31.9,
+        "min": 31.3,
+        "max": 32.2,
+        "stdev": 0.3421
+      },
+      "bpf_map_mb": {
+        "median": 10.4,
+        "min": 10.4,
+        "max": 10.4,
+        "stdev": 0.0
+      },
+      "disk_write_mb": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "stdev": 0.0
+      },
+      "seen": {
+        "median": 395693.0,
+        "min": 345586.0,
+        "max": 512043.0,
+        "stdev": 68334.8346
+      },
+      "emitted": {
+        "median": 21473.0,
+        "min": 19071.0,
+        "max": 23372.0,
+        "stdev": 1702.9825
+      },
+      "lost": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "stdev": 0.0
+      },
+      "loss_rate": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "stdev": 0.0
+      },
+      "history_s": {
+        "median": 26.7,
+        "min": 26.6,
+        "max": 26.8,
+        "stdev": 0.0837
+      },
+      "persist_s": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "stdev": 0.0
+      },
+      "bundle_mb": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "stdev": 0.0
+      }
+    },
+    "incident": {
+      "throughput": {
+        "median": 28494.9,
+        "min": 24540.9,
+        "max": 32290.9,
+        "stdev": 3316.1892
+      },
+      "p50_us": {
+        "median": 775.0,
+        "min": 740.0,
+        "max": 802.0,
+        "stdev": 27.2433
+      },
+      "p95_us": {
+        "median": 3388.0,
+        "min": 2560.0,
+        "max": 4331.0,
+        "stdev": 773.1577
+      },
+      "p99_us": {
+        "median": 6974.0,
+        "min": 5499.0,
+        "max": 9790.0,
+        "stdev": 1774.9067
+      },
+      "agent_cpu_cores": {
+        "median": 0.071,
+        "min": 0.0538,
+        "max": 0.0883,
+        "stdev": 0.0143
+      },
+      "agent_rss_max_mb": {
+        "median": 33.4,
+        "min": 33.3,
+        "max": 34.1,
+        "stdev": 0.3271
+      },
+      "bpf_map_mb": {
+        "median": 10.4,
+        "min": 10.4,
+        "max": 10.4,
+        "stdev": 0.0
+      },
+      "disk_write_mb": {
+        "median": 1.8,
+        "min": 1.7,
+        "max": 2.2,
+        "stdev": 0.1924
+      },
+      "seen": {
+        "median": 424509.0,
+        "min": 374457.0,
+        "max": 557510.0,
+        "stdev": 68354.0502
+      },
+      "emitted": {
+        "median": 38346.0,
+        "min": 36358.0,
+        "max": 43905.0,
+        "stdev": 2917.9524
+      },
+      "lost": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "stdev": 0.0
+      },
+      "loss_rate": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "stdev": 0.0
+      },
+      "history_s": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "stdev": 0.0
+      },
+      "persist_s": {
+        "median": 0.415,
+        "min": 0.332,
+        "max": 0.466,
+        "stdev": 0.0518
+      },
+      "bundle_mb": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "stdev": 0.0
+      }
+    },
+    "continuous": {
+      "throughput": {
+        "median": 24444.6,
+        "min": 23420.2,
+        "max": 28410.6,
+        "stdev": 2080.1964
+      },
+      "p50_us": {
+        "median": 809.0,
+        "min": 775.0,
+        "max": 817.0,
+        "stdev": 17.4413
+      },
+      "p95_us": {
+        "median": 4593.0,
+        "min": 3653.0,
+        "max": 4754.0,
+        "stdev": 446.4396
+      },
+      "p99_us": {
+        "median": 8777.0,
+        "min": 6653.0,
+        "max": 9722.0,
+        "stdev": 1263.6694
+      },
+      "agent_cpu_cores": {
+        "median": 0.7747,
+        "min": 0.7601,
+        "max": 0.7942,
+        "stdev": 0.0125
+      },
+      "agent_rss_max_mb": {
+        "median": 38.1,
+        "min": 37.6,
+        "max": 39.2,
+        "stdev": 0.5857
+      },
+      "bpf_map_mb": {
+        "median": 10.4,
+        "min": 10.4,
+        "max": 10.4,
+        "stdev": 0.0
+      },
+      "disk_write_mb": {
+        "median": 41.6,
+        "min": 38.0,
+        "max": 47.6,
+        "stdev": 3.5724
+      },
+      "seen": {
+        "median": 1369995.0,
+        "min": 1274379.0,
+        "max": 1638265.0,
+        "stdev": 139222.359
+      },
+      "emitted": {
+        "median": 1369113.0,
+        "min": 1274552.0,
+        "max": 1638767.0,
+        "stdev": 139403.3894
+      },
+      "lost": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "stdev": 0.0
+      },
+      "loss_rate": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "stdev": 0.0
+      },
+      "history_s": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "stdev": 0.0
+      },
+      "persist_s": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "stdev": 0.0
+      },
+      "bundle_mb": {
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0,
+        "stdev": 0.0
+      }
+    }
+  },
+  "relative_to_none": {
+    "normal": {
+      "throughput_change_pct": -3.99,
+      "p95_change_pct": 6.39,
+      "p99_change_pct": 5.89
+    },
+    "incident": {
+      "throughput_change_pct": -6.94,
+      "p95_change_pct": 15.71,
+      "p99_change_pct": 13.23
+    },
+    "continuous": {
+      "throughput_change_pct": -20.17,
+      "p95_change_pct": 56.86,
+      "p99_change_pct": 42.51
+    }
+  }
+}

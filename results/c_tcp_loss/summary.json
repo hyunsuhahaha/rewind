@@ -1,0 +1,69 @@
+{
+  "incident_id": "bb30cb52-91db-4937-9a93-dc8196dd9473",
+  "status": "complete",
+  "trigger": {
+    "type": "tcp_retransmit",
+    "signal": "tcp_retransmit_per_s",
+    "observed": 48,
+    "threshold": 20,
+    "ts_wall": "2026-12-12T13:01:36.936Z"
+  },
+  "scope": {
+    "kind": "connections",
+    "basis": "recorded events in the last 5s before the trigger (Normal-Mode filtering applies)",
+    "items": [
+      {
+        "key": "10.203.0.1:45878->10.203.0.2:9500",
+        "label": "10.203.0.1:45878->10.203.0.2:9500",
+        "value": 68,
+        "events": 68
+      },
+      {
+        "key": "10.203.0.1:45886->10.203.0.2:9500",
+        "label": "10.203.0.1:45886->10.203.0.2:9500",
+        "value": 44,
+        "events": 44
+      },
+      {
+        "key": "::ffff:192.168.65.7:2376->::ffff:192.168.65.1:63090",
+        "label": "::ffff:192.168.65.7:2376->::ffff:192.168.65.1:63090",
+        "value": 1,
+        "events": 1
+      }
+    ]
+  },
+  "pre_seconds": 44.01309837,
+  "pre_events": 34415,
+  "post_seconds": 30.999424217,
+  "post_events": 25130,
+  "end_reason": "capture_duration_elapsed",
+  "kernel_lost": {
+    "block": 0,
+    "sched": 0,
+    "tcp_retransmit": 0,
+    "tcp_state": 0
+  },
+  "userspace_dropped": 0,
+  "verdict": "candidate_identified",
+  "summary": "Most supported candidate: TCP packet loss / retransmissions on specific paths (supported, score 4). This is a ranked hypothesis based on correlated evidence, not a confirmed root cause.",
+  "candidates": [
+    {
+      "id": "tcp_loss",
+      "verdict": "supported",
+      "score": 4
+    },
+    {
+      "id": "cpu_contention",
+      "verdict": "not_supported",
+      "score": 1
+    },
+    {
+      "id": "disk_saturation",
+      "verdict": "not_supported",
+      "score": 0
+    }
+  ],
+  "verify_ok": true,
+  "related_signals": 1,
+  "bundle_bytes": 2420092
+}

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: rewind
+description: REWIND adaptive infrastructure flight recorder (node DaemonSet). DRAFT - not yet verified on a cluster.
+type: application
+version: 0.1.0
+appVersion: "0.1.0-mvp"

@@ -1,0 +1,1 @@
+{"mode":"tcpsend_write","duration_s":100.077478677,"count":4759553,"errors":0,"throughput_per_s":47558.68216226204,"p50_us":9,"p95_us":32,"p99_us":49,"max_us":4592392,"bytes":77980516352,"started_unix":1797080453.9696996}
