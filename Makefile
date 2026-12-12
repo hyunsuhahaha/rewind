@@ -14,6 +14,7 @@ vmlinux: bpf/vmlinux.h
 
 generate: bpf/vmlinux.h
 	cd internal/kbpf && $(GO) generate ./...
+	cd internal/siprobe && $(GO) generate ./...
 
 web:
 	cd web && npm install --no-audit --no-fund && npm run build
@@ -21,8 +22,9 @@ web:
 
 build:
 	mkdir -p $(BIN)
-	CGO_ENABLED=0 $(GO) build -o $(BIN)/rewind ./cmd/rewind
-	CGO_ENABLED=0 $(GO) build -o $(BIN)/rwbench ./cmd/rwbench
+	CGO_ENABLED=0 $(GO) build -buildvcs=false -o $(BIN)/rewind ./cmd/rewind
+	CGO_ENABLED=0 $(GO) build -buildvcs=false -o $(BIN)/rwbench ./cmd/rwbench
+	CGO_ENABLED=0 $(GO) build -buildvcs=false -o $(BIN)/siprobe ./cmd/siprobe
 
 test:
 	$(GO) test ./...

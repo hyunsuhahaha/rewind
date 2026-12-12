@@ -90,8 +90,11 @@ type rewindProgramSpecs struct {
 	RwInetSockSetState *ebpf.ProgramSpec `ebpf:"rw_inet_sock_set_state"`
 	RwSchedExit        *ebpf.ProgramSpec `ebpf:"rw_sched_exit"`
 	RwSchedSwitch      *ebpf.ProgramSpec `ebpf:"rw_sched_switch"`
+	RwSchedSwitchT     *ebpf.ProgramSpec `ebpf:"rw_sched_switch_t"`
 	RwSchedWakeup      *ebpf.ProgramSpec `ebpf:"rw_sched_wakeup"`
 	RwSchedWakeupNew   *ebpf.ProgramSpec `ebpf:"rw_sched_wakeup_new"`
+	RwSchedWakeupNewT  *ebpf.ProgramSpec `ebpf:"rw_sched_wakeup_new_t"`
+	RwSchedWakeupT     *ebpf.ProgramSpec `ebpf:"rw_sched_wakeup_t"`
 	RwTcpRetransmitSkb *ebpf.ProgramSpec `ebpf:"rw_tcp_retransmit_skb"`
 }
 
@@ -104,6 +107,7 @@ type rewindMapSpecs struct {
 	RqInfos    *ebpf.MapSpec `ebpf:"rq_infos"`
 	RwCfg      *ebpf.MapSpec `ebpf:"rw_cfg"`
 	SchedStart *ebpf.MapSpec `ebpf:"sched_start"`
+	SchedTls   *ebpf.MapSpec `ebpf:"sched_tls"`
 	Stats      *ebpf.MapSpec `ebpf:"stats"`
 }
 
@@ -131,6 +135,7 @@ type rewindMaps struct {
 	RqInfos    *ebpf.Map `ebpf:"rq_infos"`
 	RwCfg      *ebpf.Map `ebpf:"rw_cfg"`
 	SchedStart *ebpf.Map `ebpf:"sched_start"`
+	SchedTls   *ebpf.Map `ebpf:"sched_tls"`
 	Stats      *ebpf.Map `ebpf:"stats"`
 }
 
@@ -141,6 +146,7 @@ func (m *rewindMaps) Close() error {
 		m.RqInfos,
 		m.RwCfg,
 		m.SchedStart,
+		m.SchedTls,
 		m.Stats,
 	)
 }
@@ -155,8 +161,11 @@ type rewindPrograms struct {
 	RwInetSockSetState *ebpf.Program `ebpf:"rw_inet_sock_set_state"`
 	RwSchedExit        *ebpf.Program `ebpf:"rw_sched_exit"`
 	RwSchedSwitch      *ebpf.Program `ebpf:"rw_sched_switch"`
+	RwSchedSwitchT     *ebpf.Program `ebpf:"rw_sched_switch_t"`
 	RwSchedWakeup      *ebpf.Program `ebpf:"rw_sched_wakeup"`
 	RwSchedWakeupNew   *ebpf.Program `ebpf:"rw_sched_wakeup_new"`
+	RwSchedWakeupNewT  *ebpf.Program `ebpf:"rw_sched_wakeup_new_t"`
+	RwSchedWakeupT     *ebpf.Program `ebpf:"rw_sched_wakeup_t"`
 	RwTcpRetransmitSkb *ebpf.Program `ebpf:"rw_tcp_retransmit_skb"`
 }
 
@@ -168,8 +177,11 @@ func (p *rewindPrograms) Close() error {
 		p.RwInetSockSetState,
 		p.RwSchedExit,
 		p.RwSchedSwitch,
+		p.RwSchedSwitchT,
 		p.RwSchedWakeup,
 		p.RwSchedWakeupNew,
+		p.RwSchedWakeupNewT,
+		p.RwSchedWakeupT,
 		p.RwTcpRetransmitSkb,
 	)
 }

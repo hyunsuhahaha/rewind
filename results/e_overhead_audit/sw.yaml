@@ -1,0 +1,39 @@
+---
+system-info:
+      stress-ng-version: 0.17.06
+      run-by: root
+      date-yyyy-mm-dd: 2026:12:12
+      time-hh-mm-ss: 22:43:49
+      epoch-secs: 1797083029
+      hostname: DESKTOP-154IFV1
+      sysname: Linux
+      nodename: DESKTOP-154IFV1
+      release: 6.6.87.2-microsoft-standard-WSL2
+      version: '#1 SMP PREEMPT_DYNAMIC Thu Jun  5 18:30:46 UTC 2025'
+      machine: x86_64
+      compiler: 'gcc 13.2.0'
+      uptime: 18492
+      totalram: 8001892352
+      freeram: 365727744
+      sharedram: 77148160
+      bufferram: 213299200
+      totalswap: 2147483648
+      freeswap: 1876733952
+      pagesize: 4096
+      cpus: 12
+      cpus-online: 12
+      ticks-per-second: 100
+
+metrics:
+    - stressor: switch
+      bogo-ops: 900433
+      bogo-ops-per-second-usr-sys-time: 24660.860549
+      bogo-ops-per-second-real-time: 89759.185367
+      wall-clock-time: 10.031653
+      user-time: 1.224111
+      system-time: 35.288524
+      cpu-usage-per-instance: 90.993566
+      max-rss: 2552
+      nanosecs-per-context-switch-pipe-method: 44568.611030
+
+...

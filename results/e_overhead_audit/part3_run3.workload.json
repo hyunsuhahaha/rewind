@@ -1,0 +1,1 @@
+{"mode":"http","duration_s":110.809553841,"count":3940289,"errors":0,"throughput_per_s":35559.10897045844,"p50_us":325,"p95_us":778,"p99_us":2239,"max_us":45058,"started_unix":1797083305.3517008}

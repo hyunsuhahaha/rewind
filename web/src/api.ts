@@ -28,4 +28,16 @@ export const fmtWall = (s: string) => {
   return isNaN(d.getTime()) ? s : d.toLocaleString(undefined, { hour12: false }) + "." + String(d.getMilliseconds()).padStart(3, "0");
 };
 
+const pad = (n: number, w = 2) => String(n).padStart(w, "0");
+/** compact local time: { day: "12-12", time: "22:04:07", ms: "186" } */
+export const fmtWhen = (s: string) => {
+  const d = new Date(s);
+  if (!s || isNaN(d.getTime())) return { day: "—", time: "—", ms: "" };
+  return { day: `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, time: `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`, ms: pad(d.getMilliseconds(), 3) };
+};
+export const fmtWallShort = (s: string) => {
+  const w = fmtWhen(s);
+  return w.ms ? `${w.day} ${w.time}.${w.ms}` : "—";
+};
+
 export const fmtUs = (us: number) => (us >= 1e6 ? `${(us / 1e6).toFixed(2)} s` : us >= 1000 ? `${(us / 1000).toFixed(1)} ms` : `${us.toFixed(0)} µs`);

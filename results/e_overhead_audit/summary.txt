@@ -1,0 +1,41 @@
+== Part 1: per-hook worst case (median [min-max], none -> normal)
+switch  rate 120909.4 [98817.0-129344.5] -> 91936.7 [86325.2-94599.9]  (-23.96%, overlap=False)  agent_cpu 0.1
+fio     rate 71016.4 [54672.4-73782.5] -> 63366.2 [58503.8-73051.0]  (-10.77%, overlap=True)  p99 1237.0 -> 1515.5 us (22.51%)  agent_cpu 0.1
+http    rate 26727.4 [20237.2-30645.2] -> 26975.1 [26059.7-29318.8]  (0.93%, overlap=True)  p99 8318.0 -> 8162.0 us (-1.88%)  agent_cpu 0.1
+== Part 2: in-kernel eBPF run time (kernel bpf_stats)
+http        28134 calls/s  mean 2297.0 ns/call  = 0.0646 cores (0.539% of node)
+          rw_sched_switch              18023/s  2615.0 ns  0.0471 cores
+          rw_sched_wakeup               9956/s  1481.1 ns  0.0147 cores
+          rw_inet_sock_set_state         118/s 22728.0 ns  0.0027 cores
+          rw_block_rq_complete            10/s  1887.9 ns  0.0 cores
+          rw_block_rq_insert               0/s  2418.0 ns  0.0 cores
+switch     322604 calls/s  mean 1059.5 ns/call  = 0.3418 cores (2.848% of node)
+          rw_sched_switch             213278/s   980.1 ns  0.209 cores
+          rw_sched_wakeup             109214/s  1202.6 ns  0.1313 cores
+          rw_inet_sock_set_state          83/s 16448.7 ns  0.0014 cores
+          rw_block_rq_complete             8/s  2157.8 ns  0.0 cores
+          rw_block_rq_insert               0/s  1736.3 ns  0.0 cores
+== Part 3: capture lifecycle
+part3_run1: incidents=1 auto(self?)=0 [] rejected=0 bundle=3615216
+   NORMAL      54s cpu med/max 0.06/0.16  agent_write 0.0 MB  sys_write med 0.029 MB/s  dq_max 0.42  rss_max 49.578  thr 27527  p99 med/max 4564/15832
+   CAPTURING   14s cpu med/max 0.08/0.12  agent_write 0.0 MB  sys_write med 0.162 MB/s  dq_max 1.37  rss_max 44.621  thr 27012.0  p99 med/max 4891.5/7998
+   PERSISTING   1s cpu med/max 0.86/0.86  agent_write 3.42 MB  sys_write med 3.664 MB/s  dq_max 0.06  rss_max 50.75  thr 36207  p99 med/max 2026/2026
+   COOLDOWN    26s cpu med/max 0.03/0.4  agent_write 0.05 MB  sys_write med 0.074 MB/s  dq_max 1.41  rss_max 51.0  thr 31956.5  p99 med/max 3519.5/8528
+   persist window (3s after capture): {'seconds': 3, 'agent_cpu_s': 1.29, 'agent_write_mb': 3.47, 'sys_write_mb': 4.16, 'disk_queue_max': 0.06, 'workload_p99_us_max': 3898}
+   own events in pre: {'tcp_state': 194, 'sched_latency': 929} of 57478
+   own events in post: {'tcp_state': 61, 'sched_latency': 1043} of 32017
+part3_run2: incidents=1 auto(self?)=0 [] rejected=0 bundle=965958
+   NORMAL      55s cpu med/max 0.02/0.05  agent_write 0.0 MB  sys_write med 0.023 MB/s  dq_max 0.28  rss_max 34.891  thr 33404.5  p99 med/max 3215.5/8694
+   CAPTURING   14s cpu med/max 0.035/0.06  agent_write 0.0 MB  sys_write med 0.023 MB/s  dq_max 0.04  rss_max 32.625  thr 36744.0  p99 med/max 2352.0/3926
+   PERSISTING   1s cpu med/max 0.23/0.23  agent_write 0.9 MB  sys_write med 1.094 MB/s  dq_max 0.01  rss_max 35.578  thr 35361  p99 med/max 2485/2485
+   COOLDOWN    26s cpu med/max 0.02/0.06  agent_write 0.05 MB  sys_write med 0.027 MB/s  dq_max 0.18  rss_max 34.895  thr 33837.0  p99 med/max 2980.5/4732
+   persist window (3s after capture): {'seconds': 4, 'agent_cpu_s': 0.37, 'agent_write_mb': 0.95, 'sys_write_mb': 1.71, 'disk_queue_max': 0.08, 'workload_p99_us_max': 3221}
+   own events in pre: {'tcp_state': 199, 'sched_latency': 251} of 10668
+   own events in post: {'tcp_state': 60, 'sched_latency': 363} of 6244
+part3_run3: incidents=1 auto(self?)=0 [] rejected=0 bundle=899122
+   NORMAL      56s cpu med/max 0.02/0.04  agent_write 0.0 MB  sys_write med 0.008 MB/s  dq_max 0.22  rss_max 33.957  thr 36513.5  p99 med/max 2175.5/4461
+   CAPTURING   14s cpu med/max 0.02/0.07  agent_write 0.0 MB  sys_write med 0.0 MB/s  dq_max 0.05  rss_max 32.16  thr 38070.5  p99 med/max 1727.5/4467
+   COOLDOWN    27s cpu med/max 0.02/0.3  agent_write 0.89 MB  sys_write med 0.012 MB/s  dq_max 0.12  rss_max 34.707  thr 34496  p99 med/max 2489/4888
+   persist window (3s after capture): {'seconds': 4, 'agent_cpu_s': 0.34, 'agent_write_mb': 0.89, 'sys_write_mb': 1.21, 'disk_queue_max': 0.06, 'workload_p99_us_max': 4740}
+   own events in pre: {'tcp_state': 203, 'sched_latency': 214} of 10003
+   own events in post: {'sched_latency': 329, 'tcp_state': 62} of 5475

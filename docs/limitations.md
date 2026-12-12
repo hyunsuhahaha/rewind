@@ -32,6 +32,10 @@ REWIND가 기록하는 증거가 **무엇을 의미하고 무엇을 의미하지
 - 에이전트가 종료되거나 노드가 죽으면 메모리 안의 이력(아직 번들이 안 된 것)은 사라진다.
 - 디스크 여유가 `min_free`(1 GiB 또는 10%) 미만이면 번들을 만들지 않는다(애플리케이션 우선). 이 경우 `incident_persist_failures_total`과 status의 `skipped_low_disk`로 드러난다.
 - 같은 노드에서 동시에 진행되는 incident는 1개뿐이다. 진행 중이나 cooldown 중의 신호는 관련 신호로만 기록하고, 별도 번들을 만들지 않는다.
+- 에이전트 CPU 지표(프로세스 CPU)에는 **커널 안 eBPF 실행 시간이 포함되지 않는다.** 이 시간은 hook을 부른 태스크에 잡힌다. 스케줄러가 바쁜 노드에서는 커널 안 비용이 유저스페이스 비용보다 클 수 있다(실험 E: switch 부하에서 0.34코어, tls backend로 0.12코어). `bpftool prog show`에서 `rw_` 접두사 프로그램의 `run_time_ns`로 확인한다.
+- 스케줄러 hook은 컨텍스트 스위치가 극단적으로 많은 워크로드에서 처리량을 낮춘다(tls 기준 −13.9%).
+- task local storage backend는 커널 6.2 이상에서만 쓴다. 그보다 낮은 커널에서는 lru backend로 돌아가고 비용이 더 크다.
+- 번들에는 에이전트 자신(status 폴링 등)의 이벤트가 2–10% 섞인다.
 - Agent RSS에는 BPF map 메모리(ringbuf 8 MiB 등, `rewind_bpf_map_memlock_bytes`)가 포함되지 않는다. 전체 관측 비용은 둘을 합쳐서 봐야 한다.
 
 ## 검증 환경

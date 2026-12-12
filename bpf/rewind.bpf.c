@@ -61,6 +61,24 @@ struct sched_start {
 	__u32 _pad;
 };
 
+/* Two interchangeable backends for "when did this task start waiting":
+ *
+ *   sched_tls  task local storage (preferred, kernel >= 6.2): the slot lives
+ *              in the task itself -> no hashing, no global LRU lock shared by
+ *              all CPUs, no delete on every switch, freed with the task.
+ *   sched_start LRU hash keyed by tid (fallback for older kernels): every
+ *              wakeup/preempt is an update and every switch a lookup+delete on
+ *              one map shared by all CPUs; measured at 1-3 us per call on a
+ *              12-CPU VM under context-switch load.
+ *
+ * The loader loads exactly one set of programs. */
+struct {
+	__uint(type, BPF_MAP_TYPE_TASK_STORAGE);
+	__uint(map_flags, BPF_F_NO_PREALLOC);
+	__type(key, int);
+	__type(value, struct sched_start);
+} sched_tls SEC(".maps");
+
 /* LRU: bounded; tasks that exit while runnable are evicted automatically. */
 struct {
 	__uint(type, BPF_MAP_TYPE_LRU_HASH);
@@ -223,6 +241,61 @@ int BPF_PROG(rw_sched_wakeup_new, struct task_struct *p)
 	return 0;
 }
 
+/* Common tail once a wait interval [start, now] has been measured for `next`.
+ * tgid / cgroup / start_time are read lazily: on the hot path (no focus filter,
+ * below threshold) only the histogram and two counters are touched. */
+static __always_inline void sched_measured(struct rw_config *c, struct task_struct *next, __u32 tid,
+					   __u64 now, __u64 start, __u32 kind)
+{
+	if (now < start)
+		return;
+	__u64 delta = now - start;
+
+	stat_inc(RW_SRC_SCHED * RW_ST_PER_SRC + RW_ST_SEEN);
+	if (delta > SCHED_ANOMALY_NS) {
+		stat_inc(RW_ST_SCHED_ANOMALY);
+		return;
+	}
+	hist_add(0, delta);
+	stat_add(RW_ST_SCHED_DELAY_SUM, delta);
+
+	__u32 tgid = 0;
+	__u64 cgid = 0;
+	int have_ids = 0;
+	if (c->focus_tgid || c->focus_cgroup) {
+		tgid = BPF_CORE_READ(next, tgid);
+		cgid = task_cgroup_id(next);
+		have_ids = 1;
+		if (!focus_ok(c, tgid, cgid)) {
+			stat_inc(RW_SRC_SCHED * RW_ST_PER_SRC + RW_ST_FILTERED);
+			return;
+		}
+	}
+	if (!should_emit(RW_SRC_SCHED, delta, c->sched_thresh_ns, c->sched_sample_n))
+		return;
+
+	struct rw_event *e = reserve(RW_SRC_SCHED);
+	if (!e)
+		return;
+	if (!have_ids) {
+		tgid = BPF_CORE_READ(next, tgid);
+		cgid = task_cgroup_id(next);
+	}
+	e->ts_ns = now;
+	e->cgroup_id = cgid;
+	e->task_start_ns = BPF_CORE_READ(next, group_leader, start_time);
+	e->type = RW_EV_SCHED_LATENCY;
+	e->cpu = bpf_get_smp_processor_id();
+	e->pid = tgid;
+	e->tid = tid;
+	bpf_probe_read_kernel_str(e->comm, sizeof(e->comm), next->comm);
+	__builtin_memset(&e->tcp, 0, sizeof(e->tcp)); /* largest union member */
+	e->sched.delay_ns = delta;
+	e->sched.kind = kind;
+	bpf_ringbuf_submit(e, 0);
+	stat_inc(RW_SRC_SCHED * RW_ST_PER_SRC + RW_ST_EMITTED);
+}
+
 SEC("tp_btf/sched_switch")
 int BPF_PROG(rw_sched_switch, bool preempt, struct task_struct *prev, struct task_struct *next)
 {
@@ -244,43 +317,66 @@ int BPF_PROG(rw_sched_switch, bool preempt, struct task_struct *prev, struct tas
 	__u64 start = st->ts;
 	__u32 kind = st->kind;
 	bpf_map_delete_elem(&sched_start, &tid);
-	if (now < start)
-		return 0;
-	__u64 delta = now - start;
+	sched_measured(c, next, tid, now, start, kind);
+	return 0;
+}
 
-	stat_inc(RW_SRC_SCHED * RW_ST_PER_SRC + RW_ST_SEEN);
-	if (delta > SCHED_ANOMALY_NS) {
-		stat_inc(RW_ST_SCHED_ANOMALY);
-		return 0;
-	}
-	hist_add(0, delta);
-	stat_add(RW_ST_SCHED_DELAY_SUM, delta);
+/* ---- task-local-storage backend ---- */
 
-	__u32 tgid = BPF_CORE_READ(next, tgid);
-	__u64 cgid = task_cgroup_id(next);
-	if (!focus_ok(c, tgid, cgid)) {
-		stat_inc(RW_SRC_SCHED * RW_ST_PER_SRC + RW_ST_FILTERED);
+static __always_inline void sched_enqueue_tls(struct task_struct *p, __u32 kind)
+{
+	if (!p->pid) /* idle task */
+		return;
+	struct sched_start *st = bpf_task_storage_get(&sched_tls, p, 0, BPF_LOCAL_STORAGE_GET_F_CREATE);
+	if (!st)
+		return;
+	/* overwrite: a duplicate wakeup restarts the wait from the latest enqueue */
+	st->ts = bpf_ktime_get_ns();
+	st->kind = kind;
+}
+
+SEC("tp_btf/sched_wakeup")
+int BPF_PROG(rw_sched_wakeup_t, struct task_struct *p)
+{
+	struct rw_config *c = cfg();
+	if (!enabled(c, RW_SRC_SCHED))
 		return 0;
-	}
-	if (!should_emit(RW_SRC_SCHED, delta, c->sched_thresh_ns, c->sched_sample_n))
+	sched_enqueue_tls(p, RW_SCHED_WAKEUP);
+	return 0;
+}
+
+SEC("tp_btf/sched_wakeup_new")
+int BPF_PROG(rw_sched_wakeup_new_t, struct task_struct *p)
+{
+	struct rw_config *c = cfg();
+	if (!enabled(c, RW_SRC_SCHED))
+		return 0;
+	sched_enqueue_tls(p, RW_SCHED_WAKEUP_NEW);
+	return 0;
+}
+
+SEC("tp_btf/sched_switch")
+int BPF_PROG(rw_sched_switch_t, bool preempt, struct task_struct *prev, struct task_struct *next)
+{
+	struct rw_config *c = cfg();
+	if (!enabled(c, RW_SRC_SCHED))
 		return 0;
 
-	struct rw_event *e = reserve(RW_SRC_SCHED);
-	if (!e)
+	if (prev->__state == TASK_RUNNING)
+		sched_enqueue_tls(prev, RW_SCHED_PREEMPT);
+
+	__u32 tid = next->pid;
+	if (!tid)
 		return 0;
-	e->ts_ns = now;
-	e->cgroup_id = cgid;
-	e->task_start_ns = BPF_CORE_READ(next, group_leader, start_time);
-	e->type = RW_EV_SCHED_LATENCY;
-	e->cpu = bpf_get_smp_processor_id();
-	e->pid = tgid;
-	e->tid = tid;
-	bpf_probe_read_kernel_str(e->comm, sizeof(e->comm), next->comm);
-	__builtin_memset(&e->tcp, 0, sizeof(e->tcp)); /* largest union member */
-	e->sched.delay_ns = delta;
-	e->sched.kind = kind;
-	bpf_ringbuf_submit(e, 0);
-	stat_inc(RW_SRC_SCHED * RW_ST_PER_SRC + RW_ST_EMITTED);
+	/* no CREATE: a task we never saw enqueued has nothing to measure */
+	struct sched_start *st = bpf_task_storage_get(&sched_tls, next, 0, 0);
+	if (!st || !st->ts)
+		return 0;
+	__u64 now = bpf_ktime_get_ns();
+	__u64 start = st->ts;
+	__u32 kind = st->kind;
+	st->ts = 0; /* consumed (instead of a map delete) */
+	sched_measured(c, next, tid, now, start, kind);
 	return 0;
 }
 

@@ -110,5 +110,10 @@ type Summary struct {
 	EventLoss    uint64    `json:"event_loss"`
 	Bytes        int64     `json:"bytes"`
 	TopCandidate string    `json:"top_candidate,omitempty"`
+	TopTitle     string    `json:"top_title,omitempty"`
+	TopVerdict   string    `json:"top_verdict,omitempty"`
+	TopCategory  string    `json:"top_category,omitempty"`
+	TopScore     float64   `json:"top_score,omitempty"`
+	Verdict      string    `json:"verdict,omitempty"`
 	Error        string    `json:"error,omitempty"`
 }

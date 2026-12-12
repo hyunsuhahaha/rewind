@@ -67,6 +67,7 @@ func agent(args []string, log *slog.Logger) int {
 	listen := fs.String("listen", "127.0.0.1:9090", "API / metrics / dashboard listen address")
 	policyPath := fs.String("policy", "", "capture policy JSON (defaults built in)")
 	ringMB := fs.Int("ringbuf-mb", 8, "BPF ring buffer size (MiB, power of two)")
+	schedBackend := fs.String("sched-backend", "auto", "wait-start storage for sched hooks: auto|tls (task storage, kernel>=6.2)|lru")
 	preMB := fs.Int("pre-mb", 32, "pre-incident rolling buffer budget (MiB)")
 	postMB := fs.Int("post-mb", 32, "post-incident buffer budget (MiB)")
 	retention := fs.Duration("retention", 120*time.Second, "max age of pre-incident history")
@@ -105,7 +106,7 @@ func agent(args []string, log *slog.Logger) int {
 		return 1
 	}
 	rec, err := capture.New(capture.Config{AgentVersion: version, Policy: pol, Rolling: rc, Limits: lim,
-		RingBufBytes: uint32(*ringMB) << 20, ContinuousDump: *dump, DisableTriggers: *noAuto}, log)
+		RingBufBytes: uint32(*ringMB) << 20, SchedBackend: *schedBackend, ContinuousDump: *dump, DisableTriggers: *noAuto}, log)
 	if err != nil {
 		log.Error("start recorder", "err", err)
 		return 1
@@ -201,7 +202,7 @@ func check() int {
 		row("eBPF load + verifier", false, err.Error())
 		return 1
 	}
-	row("eBPF load + verifier", true, "all programs verified")
+	row("eBPF load + verifier", true, "sched backend "+k.Backend+" "+k.BackendNote)
 	att, failed := k.Attach()
 	row("tp_btf attach", len(failed) == 0, fmt.Sprintf("%d attached", len(att)))
 	for n, e := range failed {

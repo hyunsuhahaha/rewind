@@ -1,0 +1,43 @@
+time=2026-12-12T22:37:09.099+09:00 level=INFO msg="rewind agent running" listen=127.0.0.1:9296 bundles=/var/lib/rewind-audit policy=capture-v1 trigger_policy=trig-9811ce2f continuous=false
+time=2026-12-12T22:37:35.077+09:00 level=INFO msg="rewind agent running" listen=127.0.0.1:9296 bundles=/var/lib/rewind-audit policy=capture-v1 trigger_policy=trig-9811ce2f continuous=false
+time=2026-12-12T22:38:01.093+09:00 level=INFO msg="rewind agent running" listen=127.0.0.1:9296 bundles=/var/lib/rewind-audit policy=capture-v1 trigger_policy=trig-9811ce2f continuous=false
+time=2026-12-12T22:38:15.613+09:00 level=INFO msg="rewind agent running" listen=127.0.0.1:9296 bundles=/var/lib/rewind-audit policy=capture-v1 trigger_policy=trig-9811ce2f continuous=false
+time=2026-12-12T22:38:41.304+09:00 level=INFO msg="rewind agent running" listen=127.0.0.1:9296 bundles=/var/lib/rewind-audit policy=capture-v1 trigger_policy=trig-9811ce2f continuous=false
+time=2026-12-12T22:39:07.678+09:00 level=INFO msg="rewind agent running" listen=127.0.0.1:9296 bundles=/var/lib/rewind-audit policy=capture-v1 trigger_policy=trig-9811ce2f continuous=false
+time=2026-12-12T22:39:44.634+09:00 level=INFO msg="rewind agent running" listen=127.0.0.1:9296 bundles=/var/lib/rewind-audit policy=capture-v1 trigger_policy=trig-9811ce2f continuous=false
+time=2026-12-12T22:40:10.662+09:00 level=INFO msg="rewind agent running" listen=127.0.0.1:9296 bundles=/var/lib/rewind-audit policy=capture-v1 trigger_policy=trig-9811ce2f continuous=false
+time=2026-12-12T22:40:36.552+09:00 level=INFO msg="rewind agent running" listen=127.0.0.1:9296 bundles=/var/lib/rewind-audit policy=capture-v1 trigger_policy=trig-9811ce2f continuous=false
+time=2026-12-12T22:40:51.177+09:00 level=INFO msg="rewind agent running" listen=127.0.0.1:9296 bundles=/var/lib/rewind-audit policy=capture-v1 trigger_policy=trig-9811ce2f continuous=false
+time=2026-12-12T22:41:16.930+09:00 level=INFO msg="rewind agent running" listen=127.0.0.1:9296 bundles=/var/lib/rewind-audit policy=capture-v1 trigger_policy=trig-9811ce2f continuous=false
+time=2026-12-12T22:41:43.202+09:00 level=INFO msg="rewind agent running" listen=127.0.0.1:9296 bundles=/var/lib/rewind-audit policy=capture-v1 trigger_policy=trig-9811ce2f continuous=false
+time=2026-12-12T22:42:19.987+09:00 level=INFO msg="rewind agent running" listen=127.0.0.1:9296 bundles=/var/lib/rewind-audit policy=capture-v1 trigger_policy=trig-9811ce2f continuous=false
+time=2026-12-12T22:42:45.964+09:00 level=INFO msg="rewind agent running" listen=127.0.0.1:9296 bundles=/var/lib/rewind-audit policy=capture-v1 trigger_policy=trig-9811ce2f continuous=false
+time=2026-12-12T22:43:11.902+09:00 level=INFO msg="rewind agent running" listen=127.0.0.1:9296 bundles=/var/lib/rewind-audit policy=capture-v1 trigger_policy=trig-9811ce2f continuous=false
+time=2026-12-12T22:43:26.404+09:00 level=INFO msg="rewind agent running" listen=127.0.0.1:9296 bundles=/var/lib/rewind-audit policy=capture-v1 trigger_policy=trig-9811ce2f continuous=false
+time=2026-12-12T22:43:50.313+09:00 level=INFO msg="rewind agent running" listen=127.0.0.1:9296 bundles=/var/lib/rewind-audit policy=capture-v1 trigger_policy=trig-9811ce2f continuous=false
+time=2026-12-12T22:44:48.086+09:00 level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-12T22:44:48.086+09:00 level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-12T22:44:48.094+09:00 level=INFO msg="incident started" id=defa285e-e493-431b-8ab5-ef050848b102 trigger=manual pre_events=57478 pre_seconds=57.718071568 category=manual
+time=2026-12-12T22:44:48.094+09:00 level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-12T22:45:03.382+09:00 level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-12T22:45:05.075+09:00 level=INFO msg="incident persisted" id=defa285e-e493-431b-8ab5-ef050848b102 state=persisted dir=/var/lib/rewind-audit/incident-defa285e-e493-431b-8ab5-ef050848b102 bytes=3597052 seconds=1.691394683 err=<nil>
+time=2026-12-12T22:45:05.079+09:00 level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-12T22:45:35.406+09:00 level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-12T22:46:06.647+09:00 level=INFO msg="rewind agent running" listen=127.0.0.1:9296 bundles=/var/lib/rewind-audit policy=capture-v1 trigger_policy=trig-9811ce2f continuous=false
+time=2026-12-12T22:47:04.873+09:00 level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-12T22:47:04.873+09:00 level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-12T22:47:04.873+09:00 level=INFO msg="incident started" id=bf74b118-b07a-45c6-8c0e-a9367c04a58b trigger=manual pre_events=10668 pre_seconds=58.166581595 category=manual
+time=2026-12-12T22:47:04.874+09:00 level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-12T22:47:20.734+09:00 level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-12T22:47:21.255+09:00 level=INFO msg="incident persisted" id=bf74b118-b07a-45c6-8c0e-a9367c04a58b state=persisted dir=/var/lib/rewind-audit/incident-bf74b118-b07a-45c6-8c0e-a9367c04a58b bytes=947669 seconds=0.511249549 err=<nil>
+time=2026-12-12T22:47:21.257+09:00 level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-12T22:47:51.768+09:00 level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-12T22:48:22.122+09:00 level=INFO msg="rewind agent running" listen=127.0.0.1:9296 bundles=/var/lib/rewind-audit policy=capture-v1 trigger_policy=trig-9811ce2f continuous=false
+time=2026-12-12T22:49:20.750+09:00 level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-12T22:49:20.750+09:00 level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-12T22:49:20.751+09:00 level=INFO msg="incident started" id=2571e9a9-a7eb-427d-a568-33bb67658fb1 trigger=manual pre_events=10003 pre_seconds=58.583755734 category=manual
+time=2026-12-12T22:49:20.751+09:00 level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-12T22:49:36.184+09:00 level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-12T22:49:36.633+09:00 level=INFO msg="incident persisted" id=2571e9a9-a7eb-427d-a568-33bb67658fb1 state=persisted dir=/var/lib/rewind-audit/incident-2571e9a9-a7eb-427d-a568-33bb67658fb1 bytes=880835 seconds=0.448708556 err=<nil>
+time=2026-12-12T22:49:36.634+09:00 level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-12T22:50:07.207+09:00 level=INFO msg=state from=COOLDOWN to=NORMAL

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { fmtBytes, fmtNum, fmtUs, fmtWall, getJSON, postJSON } from "./api";
+import { fmtBytes, fmtNum, fmtUs, fmtWallShort as fmtWall, fmtWhen, getJSON, postJSON } from "./api";
 import { EventLanes, HistCompare, SignalLanes, type Lane } from "./charts";
 import type { Analysis, Candidate, Detail, EventRow, Evidence, Sample, Summary, Timeline } from "./types";
 
@@ -26,8 +26,17 @@ export default function App() {
   return (
     <div className="app">
       <header className="top">
-        <a href="#/" className="brand">
-          REWIND <span className="muted">infrastructure flight recorder</span>
+        <a href="#/" className="brand" aria-label="REWIND home">
+          <span className="brand-mark" aria-hidden>
+            <svg width="18" height="14" viewBox="0 0 18 14">
+              <path d="M8.5 1.2 1.5 7l7 5.8V1.2Z" fill="#efefef" />
+              <path d="M16.5 1.2 9.5 7l7 5.8V1.2Z" fill="#dc3c3d" />
+            </svg>
+          </span>
+          <span className="brand-text">
+            <span className="brand-word">REWIND</span>
+            <span className="brand-sub">infrastructure flight recorder</span>
+          </span>
         </a>
         <LiveStatus />
       </header>
@@ -73,16 +82,27 @@ function LiveStatus() {
     setMsg(r.data.accepted ? `incident ${r.data.incident_id?.slice(0, 8)} capturing` : r.data.reason ?? "rejected");
     setTimeout(() => setMsg(""), 6000);
   };
+  const label: Record<string, string> = { NORMAL: "ARMED", TRIGGERED: "REC", CAPTURING: "REC", PERSISTING: "WRITING", COOLDOWN: "COOLDOWN" };
+  const fill = Math.min(24, Math.round((st.rolling.ring_bytes / Math.max(1, st.rolling.budget_bytes)) * 24));
   return (
     <div className="live">
-      <span className={`state state-${st.state}`}>{st.state}</span>
-      <span>{st.mode}</span>
-      {st.governor_level > 0 && <span className="warn-text">governor L{st.governor_level}</span>}
-      <span title="rolling history held in memory">
-        history {st.oldest_event_age_seconds.toFixed(0)}s · {fmtBytes(st.rolling.ring_bytes)}/{fmtBytes(st.rolling.budget_bytes)}
+      <span className={`rec ${st.state.toLowerCase()}`} title={`recorder state ${st.state} · mode ${st.mode}`}>
+        <span className="dot" />
+        {label[st.state] ?? st.state}
       </span>
-      <span className="muted">{st.node.hostname}</span>
-      <button onClick={trigger}>Manual trigger</button>
+      <span className="tape" title={`rolling history in memory: ${fmtBytes(st.rolling.ring_bytes)} of ${fmtBytes(st.rolling.budget_bytes)}`}>
+        <span className="tape-bar" aria-hidden>
+          {Array.from({ length: 24 }, (_, i) => (
+            <i key={i} className={i < fill ? "on" : ""} />
+          ))}
+        </span>
+        T−{st.oldest_event_age_seconds.toFixed(0)}s
+      </span>
+      {st.governor_level > 0 && <span className="gov">GOVERNOR L{st.governor_level}</span>}
+      <span className="muted mono">{st.node.hostname}</span>
+      <button className="mark" onClick={trigger}>
+        ● MARK INCIDENT
+      </button>
       {msg && <span className="toast">{msg}</span>}
     </div>
   );
@@ -98,6 +118,37 @@ function StatusBadge({ status }: { status: string }) {
   return status === "complete" ? <span className="badge ok">✓ complete</span> : <span className="badge bad">! {status}</span>;
 }
 
+const CATEGORY: Record<string, string> = { cpu: "CPU", disk: "Disk I/O", network: "Network" };
+
+/** pre | T0 | post on a shared scale, so incidents can be compared at a glance */
+function MiniTape({ pre, post, scale }: { pre: number; post: number; scale: { pre: number; post: number } }) {
+  const W = 100;
+  const t0 = (scale.pre / (scale.pre + scale.post)) * W;
+  const preW = (pre / (scale.pre + scale.post)) * W;
+  const postW = (post / (scale.pre + scale.post)) * W;
+  return (
+    <div className="mini-tape">
+      <svg viewBox={`0 0 ${W} 22`} preserveAspectRatio="none" aria-label={`${pre.toFixed(1)} s before, ${post.toFixed(1)} s after the trigger`}>
+        <defs>
+          <pattern id="hatch" width="3" height="3" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <rect width="3" height="3" fill="rgba(51,140,237,0.18)" />
+            <line x1="0" y1="0" x2="0" y2="3" stroke="rgba(51,140,237,0.55)" strokeWidth="1" />
+          </pattern>
+        </defs>
+        <rect x="0" y="9" width={W} height="4" rx="2" fill="#242424" />
+        <rect x={t0 - preW} y="6" width={preW} height="10" rx="1.5" fill="url(#hatch)" />
+        <rect x={t0} y="6" width={postW} height="10" rx="1.5" fill="var(--series-1)" />
+        <rect x={t0 - 0.4} y="1" width="0.8" height="20" fill="#efefef" />
+      </svg>
+      <div className="lbl">
+        <span>−{pre.toFixed(0)}s</span>
+        <span>T0</span>
+        <span>+{post.toFixed(0)}s</span>
+      </div>
+    </div>
+  );
+}
+
 function IncidentList() {
   const [list, setList] = useState<Summary[] | null>(null);
   const [err, setErr] = useState("");
@@ -108,50 +159,97 @@ function IncidentList() {
     return () => clearInterval(t);
   }, []);
   if (err) return <div className="error">{err}</div>;
-  if (!list) return <div className="empty">Loading…</div>;
+  if (!list) return <div className="empty">LOADING…</div>;
+  const scale = { pre: Math.max(1, ...list.map((s) => s.pre_seconds)), post: Math.max(1, ...list.map((s) => s.post_seconds)) };
+  const events = list.reduce((x, s) => x + s.events, 0);
+  const loss = list.reduce((x, s) => x + s.event_loss, 0);
+  const complete = list.filter((s) => s.status === "complete").length;
+  const identified = list.filter((s) => s.top_verdict && s.top_verdict !== "not_supported").length;
   return (
     <section>
-      <h1>Incidents</h1>
-      <p className="muted">Each incident is an immutable evidence bundle: events recorded before the trigger, during adaptive capture, per-second baselines, and a rule-based analysis.</p>
+      <div className="log-head">
+        <div>
+          <div className="overline">incident log</div>
+          <h1>What happened before it broke</h1>
+          <p className="muted">
+            Each incident is an immutable, checksummed evidence bundle: kernel events recorded <i>before</i> the trigger, an adaptive capture after it, per-second
+            baselines, and a rule-based investigation that never sees ground truth.
+          </p>
+        </div>
+      </div>
+      <div className="kpis">
+        <div className="kpi">
+          <div className="kpi-label">incidents</div>
+          <div className="kpi-value">{list.length}</div>
+          <div className="kpi-sub">{identified} with a candidate cause</div>
+        </div>
+        <div className="kpi">
+          <div className="kpi-label">events preserved</div>
+          <div className="kpi-value">{fmtNum(events)}</div>
+          <div className="kpi-sub">across all bundles</div>
+        </div>
+        <div className={`kpi ${loss > 0 ? "alert" : "okk"}`}>
+          <div className="kpi-label">event loss</div>
+          <div className="kpi-value">{fmtNum(loss)}</div>
+          <div className="kpi-sub">{loss > 0 ? "reported, never hidden" : "kernel + userspace"}</div>
+        </div>
+        <div className={`kpi ${complete === list.length ? "okk" : "alert"}`}>
+          <div className="kpi-label">bundles complete</div>
+          <div className="kpi-value">
+            {complete}/{list.length}
+          </div>
+          <div className="kpi-sub">atomic write, sha-256 per file</div>
+        </div>
+      </div>
       {list.length === 0 ? (
-        <div className="empty">No incidents yet. Triggers fire on PSI / latency / retransmit thresholds, or use “Manual trigger”.</div>
+        <div className="empty">NO INCIDENTS YET — TRIGGERS FIRE ON SATURATION / LATENCY / RETRANSMIT SIGNALS, OR MARK ONE MANUALLY.</div>
       ) : (
-        <table className="tbl">
-          <thead>
-            <tr>
-              <th>Triggered</th>
-              <th>Node</th>
-              <th>Trigger</th>
-              <th>Evidence range</th>
-              <th className="num">Events</th>
-              <th className="num">Event loss</th>
-              <th className="num">Size</th>
-              <th>Status</th>
-              <th>Top candidate</th>
-            </tr>
-          </thead>
-          <tbody>
-            {list.map((s) => (
-              <tr key={s.id} className="clickable" onClick={() => (location.hash = `#/incident/${s.id}`)}>
-                <td>{fmtWall(s.trigger_wall)}</td>
-                <td>{s.node}</td>
-                <td>
+        <div className="log">
+          {list.map((s) => {
+            const w = fmtWhen(s.trigger_wall);
+            const v = s.top_verdict ?? "unknown";
+            return (
+              <div
+                key={s.id}
+                className="row"
+                role="link"
+                tabIndex={0}
+                onClick={() => (location.hash = `#/incident/${s.id}`)}
+                onKeyDown={(e) => e.key === "Enter" && (location.hash = `#/incident/${s.id}`)}
+              >
+                <div className="when">
+                  <b>{w.time}</b>
+                  <span>
+                    {w.day} · .{w.ms}
+                  </span>
+                </div>
+                <div className="trig">
                   <code>{s.trigger_type}</code>
-                </td>
-                <td>
-                  −{s.pre_seconds.toFixed(1)}s / +{s.post_seconds.toFixed(1)}s
-                </td>
-                <td className="num">{fmtNum(s.events)}</td>
-                <td className="num">{s.event_loss > 0 ? <span className="warn-text">⚠ {fmtNum(s.event_loss)}</span> : "0"}</td>
-                <td className="num">{fmtBytes(s.bytes)}</td>
-                <td>
-                  <StatusBadge status={s.status} /> <OriginBadge origin={s.data_origin} />
-                </td>
-                <td>{s.top_candidate ?? "—"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                  <span className="host">
+                    {s.node} {s.status !== "complete" && <span className="badge bad">{s.status}</span>}
+                    {s.data_origin !== "live-kernel" && <span className="badge synthetic">{s.data_origin}</span>}
+                  </span>
+                </div>
+                <MiniTape pre={s.pre_seconds} post={s.post_seconds} scale={scale} />
+                <div>
+                  <div className={`verdict-pill ${v}`}>
+                    <span className="vdot" />
+                    <span>{s.top_title ?? "—"}</span>
+                  </div>
+                  <div className="verdict-sub">
+                    {VERDICT[v]?.label ?? v}
+                    {s.top_category ? ` · ${CATEGORY[s.top_category] ?? s.top_category}` : ""}
+                  </div>
+                </div>
+                <div className="row-meta">
+                  <div>{fmtNum(s.events)} ev</div>
+                  <div>{fmtBytes(s.bytes)}</div>
+                  <div className={s.event_loss > 0 ? "loss" : ""}>{s.event_loss > 0 ? `⚠ ${fmtNum(s.event_loss)} lost` : "0 lost"}</div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
       )}
     </section>
   );
@@ -177,18 +275,33 @@ const VERDICT: Record<string, { icon: string; cls: string; label: string }> = {
   supported: { icon: "●", cls: "v-supported", label: "supported" },
   weak: { icon: "◐", cls: "v-weak", label: "weak" },
   not_supported: { icon: "○", cls: "v-none", label: "not supported" },
+  unknown: { icon: "○", cls: "v-none", label: "unknown" },
 };
+
+function ScoreBar({ score }: { score: number }) {
+  return (
+    <span className="score" title={`evidence score ${score} (supported ≥ 4, weak ≥ 2)`}>
+      <span className="score-bar" aria-hidden>
+        {Array.from({ length: 6 }, (_, i) => (
+          <i key={i} className={i < Math.round(score) ? "on" : ""} />
+        ))}
+      </span>
+      {score}
+    </span>
+  );
+}
 
 function CandidateCard({ c, open }: { c: Candidate; open: boolean }) {
   const v = VERDICT[c.verdict];
   return (
-    <details className="card candidate" open={open}>
+    <details className={`card candidate ${v.cls}-row`} open={open}>
       <summary>
         <span className={`verdict ${v.cls}`}>
-          {v.icon} {v.label}
+          <span className="vdot" />
+          {v.label}
         </span>
-        <b>{c.title}</b>
-        <span className="muted"> · score {c.score}</span>
+        <span className="cand-title">{c.title}</span>
+        <ScoreBar score={c.score} />
       </summary>
       <div className="cols">
         <div>
@@ -269,20 +382,21 @@ function IncidentView({ id }: { id: string }) {
   return (
     <section>
       <div className="crumbs">
-        <a href="#/">Incidents</a> / <code>{id}</code>
+        <a href="#/">INCIDENT LOG</a> / {id}
       </div>
       <div className="head">
         <div>
+          <div className="overline">incident · {fmtWall(trig.ts_wall)}</div>
           <h1>
-            {trig.type} <span className="muted">on {m.node.hostname}</span>
+            <span className="trig-type">{trig.type}</span> <span className="trig-host">on {m.node.hostname}</span>
           </h1>
           <div className="meta">
             <StatusBadge status={m.status} /> <OriginBadge origin={m.data_origin} />
-            <span>triggered {fmtWall(trig.ts_wall)}</span>
-            <span>
-              {trig.manual ? `manual${trig.note ? `: “${trig.note}”` : ""}` : `${trig.signal} = ${trig.observed.toFixed(2)} ${trig.unit} ≥ ${trig.threshold} for ${trig.consecutive_windows} windows`}
+            <span className="mono">
+              {trig.manual ? `manual${trig.note ? `: “${trig.note}”` : ""}` : `${trig.signal} = ${trig.observed.toFixed(2)} ${trig.unit} ≥ ${+trig.threshold.toFixed(3)} × ${trig.consecutive_windows} windows`}
             </span>
-            <span>kernel {m.node.kernel_release}</span>
+            <span className="sep">·</span>
+            <span className="mono">kernel {m.node.kernel_release}</span>
           </div>
         </div>
         <div className="actions">
@@ -305,6 +419,15 @@ function IncidentView({ id }: { id: string }) {
           </ul>
         </div>
       )}
+
+      <EvidenceTape
+        pre={m.observation.pre.seconds}
+        post={m.observation.post.seconds}
+        preEvents={m.observation.pre.events}
+        postEvents={m.observation.post.events}
+        endReason={m.observation.capture_end_reason}
+        related={(m.related_signals ?? []).map((r) => (r.ts_mono_ns - m.trigger.ts_mono_ns) / 1e9)}
+      />
 
       <div className="stats">
         <Stat label="Pre-incident evidence" value={`${m.observation.pre.seconds.toFixed(1)} s`} sub={`${fmtNum(m.observation.pre.events)} events actually kept`} />
@@ -488,14 +611,66 @@ function IncidentView({ id }: { id: string }) {
 }
 
 function Stat({ label, value, sub, warn }: { label: string; value: string; sub: string; warn?: boolean }) {
+  const m = value.match(/^([\d.,−-]+)\s*(\D+)$/);
   return (
     <div className="stat">
       <div className="stat-label">{label}</div>
       <div className={`stat-value ${warn ? "warn-text" : ""}`}>
         {warn && "⚠ "}
-        {value}
+        {m ? (
+          <>
+            {m[1]}
+            <span className="unit">{m[2]}</span>
+          </>
+        ) : (
+          value
+        )}
       </div>
       <div className="stat-sub">{sub}</div>
+    </div>
+  );
+}
+
+/** The incident as a strip of tape: what was already in memory, the trigger, what was captured after.
+ * Plain HTML/CSS (percent positions) so labels stay legible at any width. */
+function EvidenceTape({ pre, post, preEvents, postEvents, endReason, related }: { pre: number; post: number; preEvents: number; postEvents: number; endReason: string; related: number[] }) {
+  const span = pre + post || 1;
+  const pct = (t: number) => ((t + pre) / span) * 100;
+  const step = span > 120 ? 20 : span > 60 ? 10 : 5;
+  const ticks: number[] = [];
+  for (let t = -Math.floor(pre / step) * step; t <= post; t += step) ticks.push(t);
+  const t0 = pct(0);
+  return (
+    <div className="etape" role="img" aria-label={`evidence: ${pre.toFixed(1)} s before and ${post.toFixed(1)} s after the trigger`}>
+      <div className="et-heads">
+        <div className="et-head" style={{ width: `${t0}%` }}>
+          <b>IN MEMORY BEFORE THE TRIGGER</b>
+          <span>
+            {pre.toFixed(1)} s · {fmtNum(preEvents)} events
+          </span>
+        </div>
+        <div className="et-head post" style={{ width: `${100 - t0}%` }}>
+          <b>ADAPTIVE CAPTURE</b>
+          <span>
+            {post.toFixed(1)} s · {fmtNum(postEvents)} events · {endReason.replaceAll("_", " ")}
+          </span>
+        </div>
+      </div>
+      <div className="et-track">
+        <div className="et-pre" style={{ left: 0, width: `${t0}%` }} />
+        <div className="et-post" style={{ left: `${t0}%`, width: `${100 - t0}%` }} />
+        <div className="et-t0" style={{ left: `${t0}%` }} />
+        {related.map((t, i) => (
+          <i key={i} className="et-rel" style={{ left: `${pct(Math.max(-pre, Math.min(post, t)))}%` }} title={`related signal at ${t >= 0 ? "+" : ""}${t.toFixed(1)} s`} />
+        ))}
+      </div>
+      <div className="et-ticks">
+        {ticks.map((t) => (
+          <span key={t} className={t === 0 ? "zero" : ""} style={{ left: `${pct(t)}%` }}>
+            {t === 0 ? "T0" : `${t > 0 ? "+" : "−"}${Math.abs(t)}s`}
+          </span>
+        ))}
+      </div>
     </div>
   );
 }
@@ -505,7 +680,9 @@ function Verdict({ a }: { a: Analysis }) {
     <div className="card">
       <div className="card-head">
         <h2>Investigation</h2>
-        <span className="muted small">{a.engine_version} · rule-based, no ground truth used</span>
+        <span className="overline">
+          {a.engine_version} · rule-based · no ground truth
+        </span>
       </div>
       <p className={`summary ${a.verdict === "unknown" ? "unknown" : ""}`}>{a.summary}</p>
       {a.candidates.map((c, i) => (

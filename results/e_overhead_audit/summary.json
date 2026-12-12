@@ -1,0 +1,540 @@
+{
+  "part1_hook_worst_case": {
+    "switch": {
+      "none": {
+        "rate": {
+          "median": 120909.4,
+          "min": 98817.0,
+          "max": 129344.5
+        },
+        "p50_us": null,
+        "p99_us": null,
+        "agent_cpu_cores": {
+          "median": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        }
+      },
+      "normal": {
+        "rate": {
+          "median": 91936.7,
+          "min": 86325.2,
+          "max": 94599.9
+        },
+        "p50_us": null,
+        "p99_us": null,
+        "agent_cpu_cores": {
+          "median": 0.1,
+          "min": 0.1,
+          "max": 0.1
+        }
+      },
+      "change_pct": {
+        "rate": -23.96,
+        "p50": null,
+        "p99": null
+      },
+      "ranges_overlap": {
+        "rate": false,
+        "p99": null
+      }
+    },
+    "fio": {
+      "none": {
+        "rate": {
+          "median": 71016.4,
+          "min": 54672.4,
+          "max": 73782.5
+        },
+        "p50_us": {
+          "median": 415.7,
+          "min": 383.0,
+          "max": 497.7
+        },
+        "p99_us": {
+          "median": 1237.0,
+          "min": 1019.9,
+          "max": 2342.9
+        },
+        "agent_cpu_cores": {
+          "median": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        }
+      },
+      "normal": {
+        "rate": {
+          "median": 63366.2,
+          "min": 58503.8,
+          "max": 73051.0
+        },
+        "p50_us": {
+          "median": 452.6,
+          "min": 399.4,
+          "max": 481.3
+        },
+        "p99_us": {
+          "median": 1515.5,
+          "min": 970.8,
+          "max": 1777.7
+        },
+        "agent_cpu_cores": {
+          "median": 0.1,
+          "min": 0.1,
+          "max": 0.1
+        }
+      },
+      "change_pct": {
+        "rate": -10.77,
+        "p50": 8.88,
+        "p99": 22.51
+      },
+      "ranges_overlap": {
+        "rate": true,
+        "p99": true
+      }
+    },
+    "http": {
+      "none": {
+        "rate": {
+          "median": 26727.4,
+          "min": 20237.2,
+          "max": 30645.2
+        },
+        "p50_us": {
+          "median": 787.0,
+          "min": 758.0,
+          "max": 864.0
+        },
+        "p99_us": {
+          "median": 8318.0,
+          "min": 6004.0,
+          "max": 12776.0
+        },
+        "agent_cpu_cores": {
+          "median": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        }
+      },
+      "normal": {
+        "rate": {
+          "median": 26975.1,
+          "min": 26059.7,
+          "max": 29318.8
+        },
+        "p50_us": {
+          "median": 785.0,
+          "min": 769.0,
+          "max": 791.0
+        },
+        "p99_us": {
+          "median": 8162.0,
+          "min": 6316.0,
+          "max": 8500.0
+        },
+        "agent_cpu_cores": {
+          "median": 0.1,
+          "min": 0.1,
+          "max": 0.1
+        }
+      },
+      "change_pct": {
+        "rate": 0.93,
+        "p50": -0.25,
+        "p99": -1.88
+      },
+      "ranges_overlap": {
+        "rate": true,
+        "p99": true
+      }
+    }
+  },
+  "part2_bpf_runtime": [
+    {
+      "workload": "http",
+      "elapsed_s": 10.09,
+      "total_cores": 0.0646,
+      "total_share_of_node_pct": 0.539,
+      "calls_per_s": 28134,
+      "mean_ns_per_call": 2297.0,
+      "programs": {
+        "rw_block_rq_complete": {
+          "calls_per_s": 10,
+          "ns_per_call": 1887.9,
+          "cores": 0.0
+        },
+        "rw_block_rq_insert": {
+          "calls_per_s": 0,
+          "ns_per_call": 2418.0,
+          "cores": 0.0
+        },
+        "rw_block_rq_issue": {
+          "calls_per_s": 9,
+          "ns_per_call": 2055.5,
+          "cores": 0.0
+        },
+        "rw_inet_sock_set_state": {
+          "calls_per_s": 118,
+          "ns_per_call": 22728.0,
+          "cores": 0.0027
+        },
+        "rw_sched_exit": {
+          "calls_per_s": 8,
+          "ns_per_call": 503.5,
+          "cores": 0.0
+        },
+        "rw_sched_switch": {
+          "calls_per_s": 18023,
+          "ns_per_call": 2615.0,
+          "cores": 0.0471
+        },
+        "rw_sched_wakeup": {
+          "calls_per_s": 9956,
+          "ns_per_call": 1481.1,
+          "cores": 0.0147
+        },
+        "rw_sched_wakeup_new": {
+          "calls_per_s": 8,
+          "ns_per_call": 1151.8,
+          "cores": 0.0
+        },
+        "rw_tcp_retransmit_skb": {
+          "calls_per_s": 0,
+          "ns_per_call": 10404.8,
+          "cores": 0.0
+        }
+      }
+    },
+    {
+      "workload": "switch",
+      "elapsed_s": 10.12,
+      "total_cores": 0.3418,
+      "total_share_of_node_pct": 2.848,
+      "calls_per_s": 322604,
+      "mean_ns_per_call": 1059.5,
+      "programs": {
+        "rw_block_rq_complete": {
+          "calls_per_s": 8,
+          "ns_per_call": 2157.8,
+          "cores": 0.0
+        },
+        "rw_block_rq_insert": {
+          "calls_per_s": 0,
+          "ns_per_call": 1736.3,
+          "cores": 0.0
+        },
+        "rw_block_rq_issue": {
+          "calls_per_s": 8,
+          "ns_per_call": 2325.3,
+          "cores": 0.0
+        },
+        "rw_inet_sock_set_state": {
+          "calls_per_s": 83,
+          "ns_per_call": 16448.7,
+          "cores": 0.0014
+        },
+        "rw_sched_exit": {
+          "calls_per_s": 6,
+          "ns_per_call": 787.3,
+          "cores": 0.0
+        },
+        "rw_sched_switch": {
+          "calls_per_s": 213278,
+          "ns_per_call": 980.1,
+          "cores": 0.209
+        },
+        "rw_sched_wakeup": {
+          "calls_per_s": 109214,
+          "ns_per_call": 1202.6,
+          "cores": 0.1313
+        },
+        "rw_sched_wakeup_new": {
+          "calls_per_s": 6,
+          "ns_per_call": 1278.3,
+          "cores": 0.0
+        },
+        "rw_tcp_retransmit_skb": {
+          "calls_per_s": 0,
+          "ns_per_call": 42771.0,
+          "cores": 0.0
+        }
+      }
+    }
+  ],
+  "part3_capture_lifecycle": [
+    {
+      "run": "part3_run1",
+      "phases": {
+        "NORMAL": {
+          "seconds": 54,
+          "agent_cpu_median": 0.06,
+          "agent_cpu_max": 0.16,
+          "agent_write_mb_total": 0.0,
+          "sys_write_mb_per_s_median": 0.029,
+          "rss_mb_max": 49.578,
+          "disk_queue_max": 0.42,
+          "throughput_median": 27527,
+          "p99_us_median": 4564,
+          "p99_us_max": 15832
+        },
+        "CAPTURING": {
+          "seconds": 14,
+          "agent_cpu_median": 0.08,
+          "agent_cpu_max": 0.12,
+          "agent_write_mb_total": 0.0,
+          "sys_write_mb_per_s_median": 0.162,
+          "rss_mb_max": 44.621,
+          "disk_queue_max": 1.37,
+          "throughput_median": 27012.0,
+          "p99_us_median": 4891.5,
+          "p99_us_max": 7998
+        },
+        "PERSISTING": {
+          "seconds": 1,
+          "agent_cpu_median": 0.86,
+          "agent_cpu_max": 0.86,
+          "agent_write_mb_total": 3.42,
+          "sys_write_mb_per_s_median": 3.664,
+          "rss_mb_max": 50.75,
+          "disk_queue_max": 0.06,
+          "throughput_median": 36207,
+          "p99_us_median": 2026,
+          "p99_us_max": 2026
+        },
+        "COOLDOWN": {
+          "seconds": 26,
+          "agent_cpu_median": 0.03,
+          "agent_cpu_max": 0.4,
+          "agent_write_mb_total": 0.05,
+          "sys_write_mb_per_s_median": 0.074,
+          "rss_mb_max": 51.0,
+          "disk_queue_max": 1.41,
+          "throughput_median": 31956.5,
+          "p99_us_median": 3519.5,
+          "p99_us_max": 8528
+        }
+      },
+      "incidents": 1,
+      "auto_triggered_incidents": 0,
+      "auto_incident_types": [],
+      "trigger_log_lines": 1,
+      "rejected_triggers": 0,
+      "persist_window": {
+        "seconds": 3,
+        "agent_cpu_s": 1.29,
+        "agent_write_mb": 3.47,
+        "sys_write_mb": 4.16,
+        "disk_queue_max": 0.06,
+        "workload_p99_us_max": 3898
+      },
+      "bundle_bytes": 3615216,
+      "rewind_own_events_in_bundle": [
+        {
+          "phase": "pre",
+          "events": {
+            "sched_latency": 51761,
+            "tcp_state": 5692,
+            "tcp_retransmit": 14,
+            "block_latency": 11
+          },
+          "rewind_own_events": {
+            "tcp_state": 194,
+            "sched_latency": 929
+          }
+        },
+        {
+          "phase": "post",
+          "events": {
+            "sched_latency": 29566,
+            "tcp_state": 1553,
+            "block_latency": 875,
+            "tcp_retransmit": 23
+          },
+          "rewind_own_events": {
+            "tcp_state": 61,
+            "sched_latency": 1043
+          }
+        }
+      ]
+    },
+    {
+      "run": "part3_run2",
+      "phases": {
+        "NORMAL": {
+          "seconds": 55,
+          "agent_cpu_median": 0.02,
+          "agent_cpu_max": 0.05,
+          "agent_write_mb_total": 0.0,
+          "sys_write_mb_per_s_median": 0.023,
+          "rss_mb_max": 34.891,
+          "disk_queue_max": 0.28,
+          "throughput_median": 33404.5,
+          "p99_us_median": 3215.5,
+          "p99_us_max": 8694
+        },
+        "CAPTURING": {
+          "seconds": 14,
+          "agent_cpu_median": 0.035,
+          "agent_cpu_max": 0.06,
+          "agent_write_mb_total": 0.0,
+          "sys_write_mb_per_s_median": 0.023,
+          "rss_mb_max": 32.625,
+          "disk_queue_max": 0.04,
+          "throughput_median": 36744.0,
+          "p99_us_median": 2352.0,
+          "p99_us_max": 3926
+        },
+        "PERSISTING": {
+          "seconds": 1,
+          "agent_cpu_median": 0.23,
+          "agent_cpu_max": 0.23,
+          "agent_write_mb_total": 0.9,
+          "sys_write_mb_per_s_median": 1.094,
+          "rss_mb_max": 35.578,
+          "disk_queue_max": 0.01,
+          "throughput_median": 35361,
+          "p99_us_median": 2485,
+          "p99_us_max": 2485
+        },
+        "COOLDOWN": {
+          "seconds": 26,
+          "agent_cpu_median": 0.02,
+          "agent_cpu_max": 0.06,
+          "agent_write_mb_total": 0.05,
+          "sys_write_mb_per_s_median": 0.027,
+          "rss_mb_max": 34.895,
+          "disk_queue_max": 0.18,
+          "throughput_median": 33837.0,
+          "p99_us_median": 2980.5,
+          "p99_us_max": 4732
+        }
+      },
+      "incidents": 1,
+      "auto_triggered_incidents": 0,
+      "auto_incident_types": [],
+      "trigger_log_lines": 2,
+      "rejected_triggers": 0,
+      "persist_window": {
+        "seconds": 4,
+        "agent_cpu_s": 0.37,
+        "agent_write_mb": 0.95,
+        "sys_write_mb": 1.71,
+        "disk_queue_max": 0.08,
+        "workload_p99_us_max": 3221
+      },
+      "bundle_bytes": 965958,
+      "rewind_own_events_in_bundle": [
+        {
+          "phase": "pre",
+          "events": {
+            "tcp_state": 4882,
+            "sched_latency": 5764,
+            "tcp_retransmit": 17,
+            "block_latency": 5
+          },
+          "rewind_own_events": {
+            "tcp_state": 199,
+            "sched_latency": 251
+          }
+        },
+        {
+          "phase": "post",
+          "events": {
+            "sched_latency": 4977,
+            "tcp_state": 1218,
+            "tcp_retransmit": 8,
+            "block_latency": 41
+          },
+          "rewind_own_events": {
+            "tcp_state": 60,
+            "sched_latency": 363
+          }
+        }
+      ]
+    },
+    {
+      "run": "part3_run3",
+      "phases": {
+        "NORMAL": {
+          "seconds": 56,
+          "agent_cpu_median": 0.02,
+          "agent_cpu_max": 0.04,
+          "agent_write_mb_total": 0.0,
+          "sys_write_mb_per_s_median": 0.008,
+          "rss_mb_max": 33.957,
+          "disk_queue_max": 0.22,
+          "throughput_median": 36513.5,
+          "p99_us_median": 2175.5,
+          "p99_us_max": 4461
+        },
+        "CAPTURING": {
+          "seconds": 14,
+          "agent_cpu_median": 0.02,
+          "agent_cpu_max": 0.07,
+          "agent_write_mb_total": 0.0,
+          "sys_write_mb_per_s_median": 0.0,
+          "rss_mb_max": 32.16,
+          "disk_queue_max": 0.05,
+          "throughput_median": 38070.5,
+          "p99_us_median": 1727.5,
+          "p99_us_max": 4467
+        },
+        "COOLDOWN": {
+          "seconds": 27,
+          "agent_cpu_median": 0.02,
+          "agent_cpu_max": 0.3,
+          "agent_write_mb_total": 0.89,
+          "sys_write_mb_per_s_median": 0.012,
+          "rss_mb_max": 34.707,
+          "disk_queue_max": 0.12,
+          "throughput_median": 34496,
+          "p99_us_median": 2489,
+          "p99_us_max": 4888
+        }
+      },
+      "incidents": 1,
+      "auto_triggered_incidents": 0,
+      "auto_incident_types": [],
+      "trigger_log_lines": 3,
+      "rejected_triggers": 0,
+      "persist_window": {
+        "seconds": 4,
+        "agent_cpu_s": 0.34,
+        "agent_write_mb": 0.89,
+        "sys_write_mb": 1.21,
+        "disk_queue_max": 0.06,
+        "workload_p99_us_max": 4740
+      },
+      "bundle_bytes": 899122,
+      "rewind_own_events_in_bundle": [
+        {
+          "phase": "pre",
+          "events": {
+            "tcp_state": 4951,
+            "sched_latency": 5037,
+            "block_latency": 5,
+            "tcp_retransmit": 10
+          },
+          "rewind_own_events": {
+            "tcp_state": 203,
+            "sched_latency": 214
+          }
+        },
+        {
+          "phase": "post",
+          "events": {
+            "sched_latency": 4323,
+            "tcp_state": 1107,
+            "tcp_retransmit": 3,
+            "block_latency": 42
+          },
+          "rewind_own_events": {
+            "sched_latency": 329,
+            "tcp_state": 62
+          }
+        }
+      ]
+    }
+  ]
+}

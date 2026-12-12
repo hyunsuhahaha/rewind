@@ -14,6 +14,7 @@ import (
 	"github.com/cilium/ebpf/link"
 	"github.com/cilium/ebpf/ringbuf"
 	"github.com/cilium/ebpf/rlimit"
+	"golang.org/x/sys/unix"
 )
 
 // Sources, mirroring enum rw_source.
@@ -61,13 +62,74 @@ type Hists [2][HistSlots]uint64
 
 type Options struct {
 	RingBufBytes uint32
+	// SchedBackend selects how wait-start timestamps are kept:
+	// "auto" (default), "tls" (task local storage) or "lru" (LRU hash).
+	SchedBackend string
+}
+
+// Subsets of the generated objects: LoadAndAssign only loads what the target
+// struct references, so the unused scheduler backend is never loaded (it may
+// not even verify on an older kernel).
+type commonObjects struct {
+	Events            *ebpf.Map     `ebpf:"events"`
+	RwCfg             *ebpf.Map     `ebpf:"rw_cfg"`
+	Stats             *ebpf.Map     `ebpf:"stats"`
+	Hists             *ebpf.Map     `ebpf:"hists"`
+	RqInfos           *ebpf.Map     `ebpf:"rq_infos"`
+	BlockRqInsert     *ebpf.Program `ebpf:"rw_block_rq_insert"`
+	BlockRqIssue      *ebpf.Program `ebpf:"rw_block_rq_issue"`
+	BlockRqComplete   *ebpf.Program `ebpf:"rw_block_rq_complete"`
+	TcpRetransmitSkb  *ebpf.Program `ebpf:"rw_tcp_retransmit_skb"`
+	InetSockSetState  *ebpf.Program `ebpf:"rw_inet_sock_set_state"`
+}
+
+type lruSched struct {
+	SchedStart *ebpf.Map     `ebpf:"sched_start"`
+	Wakeup     *ebpf.Program `ebpf:"rw_sched_wakeup"`
+	WakeupNew  *ebpf.Program `ebpf:"rw_sched_wakeup_new"`
+	Switch     *ebpf.Program `ebpf:"rw_sched_switch"`
+	Exit       *ebpf.Program `ebpf:"rw_sched_exit"`
+}
+
+type tlsSched struct {
+	SchedTLS  *ebpf.Map     `ebpf:"sched_tls"`
+	Wakeup    *ebpf.Program `ebpf:"rw_sched_wakeup_t"`
+	WakeupNew *ebpf.Program `ebpf:"rw_sched_wakeup_new_t"`
+	Switch    *ebpf.Program `ebpf:"rw_sched_switch_t"`
 }
 
 // Kernel owns the loaded eBPF objects and attached links.
 type Kernel struct {
-	objs  rewindObjects
-	links []link.Link
-	ncpu  int
+	objs     commonObjects
+	sched    map[string]*ebpf.Program
+	schedMap *ebpf.Map
+	closers  []interface{ Close() error }
+	links    []link.Link
+	ncpu     int
+	// Backend is the scheduler backend actually loaded ("tls" or "lru").
+	Backend string
+	// BackendNote explains an automatic choice or fallback.
+	BackendNote string
+}
+
+// tlsSafe reports whether task local storage may be used from scheduler
+// tracepoints. Before 6.2, task storage helpers took a lock that tracing
+// programs on scheduler hooks could re-enter (deadlock risk); 6.2 made the
+// helpers trylock-based for tracing programs.
+func tlsSafe() (bool, string) {
+	var u unix.Utsname
+	if err := unix.Uname(&u); err != nil {
+		return false, "uname failed"
+	}
+	rel := unix.ByteSliceToString(u.Release[:])
+	var maj, min int
+	if _, err := fmt.Sscanf(rel, "%d.%d", &maj, &min); err != nil {
+		return false, "cannot parse kernel release " + rel
+	}
+	if maj < 6 || (maj == 6 && min < 2) {
+		return false, fmt.Sprintf("kernel %s < 6.2: task storage on scheduler hooks is not re-entrancy safe", rel)
+	}
+	return true, ""
 }
 
 func Load(opts Options) (*Kernel, error) {
@@ -84,21 +146,72 @@ func Load(opts Options) (*Kernel, error) {
 		}
 		spec.Maps["events"].MaxEntries = opts.RingBufBytes
 	}
+	backend, note := opts.SchedBackend, ""
+	switch backend {
+	case "", "auto":
+		if ok, why := tlsSafe(); ok {
+			backend = "tls"
+		} else {
+			backend, note = "lru", why
+		}
+	case "tls", "lru":
+	default:
+		return nil, fmt.Errorf("unknown sched backend %q (auto|tls|lru)", backend)
+	}
+
 	k := &Kernel{}
-	if err := spec.LoadAndAssign(&k.objs, nil); err != nil {
+	err = k.load(spec, backend)
+	if err != nil && backend == "tls" && (opts.SchedBackend == "" || opts.SchedBackend == "auto") {
+		note = "task storage backend failed to load, fell back to lru: " + err.Error()
+		k = &Kernel{}
+		backend = "lru"
+		err = k.load(spec, backend)
+	}
+	if err != nil {
 		var ve *ebpf.VerifierError
 		if errors.As(err, &ve) {
 			return nil, fmt.Errorf("verifier: %+v", ve)
 		}
 		return nil, err
 	}
+	k.Backend, k.BackendNote = backend, note
 	n, err := ebpf.PossibleCPU()
 	if err != nil {
-		k.objs.Close()
+		k.Close()
 		return nil, err
 	}
 	k.ncpu = n
 	return k, nil
+}
+
+func (k *Kernel) load(spec *ebpf.CollectionSpec, backend string) error {
+	if backend == "tls" {
+		var o struct {
+			commonObjects
+			tlsSched
+		}
+		if err := spec.LoadAndAssign(&o, nil); err != nil {
+			return err
+		}
+		k.objs = o.commonObjects
+		k.schedMap = o.SchedTLS
+		k.sched = map[string]*ebpf.Program{"sched_wakeup": o.tlsSched.Wakeup, "sched_wakeup_new": o.tlsSched.WakeupNew, "sched_switch": o.tlsSched.Switch}
+		k.closers = []interface{ Close() error }{o.SchedTLS, o.tlsSched.Wakeup, o.tlsSched.WakeupNew, o.tlsSched.Switch}
+		return nil
+	}
+	var o struct {
+		commonObjects
+		lruSched
+	}
+	if err := spec.LoadAndAssign(&o, nil); err != nil {
+		return err
+	}
+	k.objs = o.commonObjects
+	k.schedMap = o.SchedStart
+	k.sched = map[string]*ebpf.Program{"sched_wakeup": o.lruSched.Wakeup, "sched_wakeup_new": o.lruSched.WakeupNew,
+		"sched_switch": o.lruSched.Switch, "sched_process_exit": o.lruSched.Exit}
+	k.closers = []interface{ Close() error }{o.SchedStart, o.lruSched.Wakeup, o.lruSched.WakeupNew, o.lruSched.Switch, o.lruSched.Exit}
+	return nil
 }
 
 // Attach attaches all programs. Failures are returned per program so the
@@ -106,15 +219,14 @@ func Load(opts Options) (*Kernel, error) {
 func (k *Kernel) Attach() (attached []string, failed map[string]error) {
 	failed = map[string]error{}
 	progs := map[string]*ebpf.Program{
-		"sched_wakeup":        k.objs.RwSchedWakeup,
-		"sched_wakeup_new":    k.objs.RwSchedWakeupNew,
-		"sched_switch":        k.objs.RwSchedSwitch,
-		"sched_process_exit":  k.objs.RwSchedExit,
-		"block_rq_insert":     k.objs.RwBlockRqInsert,
-		"block_rq_issue":      k.objs.RwBlockRqIssue,
-		"block_rq_complete":   k.objs.RwBlockRqComplete,
-		"tcp_retransmit_skb":  k.objs.RwTcpRetransmitSkb,
-		"inet_sock_set_state": k.objs.RwInetSockSetState,
+		"block_rq_insert":     k.objs.BlockRqInsert,
+		"block_rq_issue":      k.objs.BlockRqIssue,
+		"block_rq_complete":   k.objs.BlockRqComplete,
+		"tcp_retransmit_skb":  k.objs.TcpRetransmitSkb,
+		"inet_sock_set_state": k.objs.InetSockSetState,
+	}
+	for name, p := range k.sched {
+		progs[name] = p
 	}
 	for name, p := range progs {
 		l, err := link.AttachTracing(link.TracingOptions{Program: p})
@@ -174,7 +286,7 @@ func (k *Kernel) MapMemory() map[string]uint64 {
 	out := map[string]uint64{}
 	for name, m := range map[string]*ebpf.Map{
 		"events": k.objs.Events, "rw_cfg": k.objs.RwCfg, "stats": k.objs.Stats,
-		"hists": k.objs.Hists, "sched_start": k.objs.SchedStart, "rq_infos": k.objs.RqInfos,
+		"hists": k.objs.Hists, "sched_" + k.Backend: k.schedMap, "rq_infos": k.objs.RqInfos,
 	} {
 		out[name] = fdinfoMemlock(m.FD())
 	}
@@ -201,5 +313,15 @@ func (k *Kernel) Close() {
 	for _, l := range k.links {
 		l.Close()
 	}
-	k.objs.Close()
+	for _, c := range k.closers {
+		if c != nil {
+			c.Close()
+		}
+	}
+	for _, c := range []interface{ Close() error }{k.objs.Events, k.objs.RwCfg, k.objs.Stats, k.objs.Hists, k.objs.RqInfos,
+		k.objs.BlockRqInsert, k.objs.BlockRqIssue, k.objs.BlockRqComplete, k.objs.TcpRetransmitSkb, k.objs.InetSockSetState} {
+		if c != nil {
+			c.Close()
+		}
+	}
 }

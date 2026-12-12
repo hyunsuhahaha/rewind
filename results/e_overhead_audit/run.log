@@ -1,0 +1,11 @@
+[22:36:57] part 1: per-hook worst case, 5 reps x {switch,fio,http} x {none,normal}
+[22:38:15]   rep 1 done
+[22:39:33]   rep 2 done
+[22:40:50]   rep 3 done
+[22:42:08]   rep 4 done
+[22:43:26]   rep 5 done
+[22:43:26] part 2: in-kernel eBPF run time (bpf_stats)
+[22:43:50] part 3: capture lifecycle timeline x3 (auto triggers ON, workload from t=0, manual trigger t=55s, capture 15s, cooldown 30s)
+[22:46:06]   run 1 done
+[22:48:21]   run 2 done
+[22:50:36]   run 3 done

@@ -12,6 +12,11 @@ export interface Summary {
   event_loss: number;
   bytes: number;
   top_candidate?: string;
+  top_title?: string;
+  top_verdict?: string;
+  top_category?: string;
+  top_score?: number;
+  verdict?: string;
   error?: string;
 }
 

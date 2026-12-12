@@ -127,13 +127,18 @@ func List(root string) []Summary {
 		}
 		s.EventLoss += m.Loss.UserspaceDropped + m.Loss.PostBudgetDropped
 		var a struct {
+			Verdict    string `json:"verdict"`
 			Candidates []struct {
-				Title   string `json:"title"`
-				Verdict string `json:"verdict"`
+				Title    string  `json:"title"`
+				Verdict  string  `json:"verdict"`
+				Category string  `json:"category"`
+				Score    float64 `json:"score"`
 			} `json:"candidates"`
 		}
 		if ReadJSON(filepath.Join(dir, "analysis.json"), &a) == nil && len(a.Candidates) > 0 {
-			s.TopCandidate = a.Candidates[0].Title + " (" + a.Candidates[0].Verdict + ")"
+			c := a.Candidates[0]
+			s.TopCandidate = c.Title + " (" + c.Verdict + ")"
+			s.TopTitle, s.TopVerdict, s.TopCategory, s.TopScore, s.Verdict = c.Title, c.Verdict, c.Category, c.Score, a.Verdict
 		}
 		if strings.HasSuffix(e.Name(), ".incomplete") {
 			s.Status = StatusIncomplete

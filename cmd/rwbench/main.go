@@ -62,6 +62,33 @@ func finish(mode string, start time.Time, lat []float64, errs int64, bytes int64
 	_ = json.NewEncoder(os.Stdout).Encode(r)
 }
 
+// writeTimeline aggregates per-request samples into 1-second buckets.
+func writeTimeline(path string, start time.Time, n int, at func(int) (int, float64)) {
+	buckets := map[int][]float64{}
+	maxSec := 0
+	for i := 0; i < n; i++ {
+		s, v := at(i)
+		buckets[s] = append(buckets[s], v)
+		maxSec = max(maxSec, s)
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return
+	}
+	defer f.Close()
+	fmt.Fprintln(f, "unix,sec,count,p50_us,p99_us,max_us")
+	for s := 0; s <= maxSec; s++ {
+		b := buckets[s]
+		sort.Float64s(b)
+		mx := 0.0
+		if len(b) > 0 {
+			mx = b[len(b)-1]
+		}
+		fmt.Fprintf(f, "%d,%d,%d,%.0f,%.0f,%.0f\n", start.Unix()+int64(s), s, len(b), pct(b, .5), pct(b, .99), mx)
+	}
+}
+
 func work(us int) [32]byte {
 	var h [32]byte
 	deadline := time.Now().Add(time.Duration(us) * time.Microsecond)
@@ -84,6 +111,7 @@ func main() {
 	period := fs.Duration("period", time.Millisecond, "sleep period (victim)")
 	listen := fs.String("listen", ":9500", "listen address (tcpsink)")
 	connect := fs.String("connect", "", "address (tcpsend)")
+	timeline := fs.String("timeline", "", "http: write per-second throughput/latency CSV to this file")
 	_ = fs.Parse(os.Args[2:])
 
 	switch os.Args[1] {
@@ -102,8 +130,13 @@ func main() {
 		url := "http://" + ln.Addr().String() + "/"
 		tr := &http.Transport{MaxIdleConnsPerHost: *conns, MaxConnsPerHost: *conns}
 		cl := &http.Client{Transport: tr, Timeout: 10 * time.Second}
+		type pt struct {
+			sec int32
+			us  float32
+		}
 		var mu sync.Mutex
 		var lat []float64
+		var pts []pt
 		var errs atomic.Int64
 		start := time.Now()
 		stop := start.Add(*dur)
@@ -113,6 +146,7 @@ func main() {
 			go func() {
 				defer wg.Done()
 				local := make([]float64, 0, 1<<16)
+				var lp []pt
 				for time.Now().Before(stop) {
 					t := time.Now()
 					resp, err := cl.Get(url)
@@ -122,14 +156,22 @@ func main() {
 					}
 					io.Copy(io.Discard, resp.Body)
 					resp.Body.Close()
-					local = append(local, float64(time.Since(t).Microseconds()))
+					us := float64(time.Since(t).Microseconds())
+					local = append(local, us)
+					if *timeline != "" {
+						lp = append(lp, pt{int32(time.Since(start) / time.Second), float32(us)})
+					}
 				}
 				mu.Lock()
 				lat = append(lat, local...)
+				pts = append(pts, lp...)
 				mu.Unlock()
 			}()
 		}
 		wg.Wait()
+		if *timeline != "" {
+			writeTimeline(*timeline, start, len(pts), func(i int) (int, float64) { return int(pts[i].sec), float64(pts[i].us) })
+		}
 		finish("http", start, lat, errs.Load(), 0)
 	case "victim":
 		start := time.Now()

@@ -1,0 +1,15 @@
+== agreement (same switches, both methods)
+idle        switches=    62580 both=100.0% only_tls=0 only_si=0 neither=0 | agree(<=10us)= 78.0% si_less=21.92% si_more= 0.06% | mean tls 10.9us si 2.1us | p50 tls>=4 si>=0 p99 tls>=32 si>=16 us
+http        switches=   116962 both=100.0% only_tls=0 only_si=1 neither=0 | agree(<=10us)= 78.9% si_less=11.63% si_more= 9.51% | mean tls 349.8us si 303.4us | p50 tls>=8 si>=4 p99 tls>=4096 si>=4096 us
+switch      switches=   771691 both=100.0% only_tls=0 only_si=0 neither=0 | agree(<=10us)= 94.4% si_less= 5.50% si_more= 0.08% | mean tls 9.6us si 2.0us | p50 tls>=4 si>=0 p99 tls>=64 si>=8 us
+cpu_oversub switches=   143249 both=100.0% only_tls=0 only_si=15 neither=2 | agree(<=10us)= 82.5% si_less= 6.97% si_more=10.51% | mean tls 883.8us si 826.3us | p50 tls>=4 si>=0 p99 tls>=16384 si>=16384 us
+== lru vs tls (agent backends) on the same switches
+idle        both=62580 agree(<=1us)=100.000% mean|diff|=0ns only_tls=0 only_lru=0
+http        both=116961 agree(<=1us)=100.000% mean|diff|=0ns only_tls=0 only_lru=0
+switch      both=771691 agree(<=1us)=100.000% mean|diff|=0ns only_tls=0 only_lru=0
+cpu_oversub both=143232 agree(<=1us)=100.000% mean|diff|=0ns only_tls=0 only_lru=0
+== cost: stress-ng --switch throughput (median [min-max])
+none  111789 [107531-123297] (+0.0%)
+si    114602 [109630-116379] (+2.5%)
+tls   111393 [106376-113069] (-0.4%)
+== kernel: {"program": "si_only", "calls_per_s": 156647, "ns_per_call": 252.9, "cores": 0.0396}

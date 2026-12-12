@@ -51,6 +51,7 @@ type Config struct {
 	Rolling      rolling.Config
 	Limits       bundle.Limits
 	RingBufBytes uint32
+	SchedBackend string
 	// ContinuousDump, if set, switches to the comparison baseline: record all
 	// events continuously to this gzip'd JSONL file (no incidents).
 	ContinuousDump string
@@ -149,7 +150,7 @@ type Recorder struct {
 }
 
 func New(cfg Config, log *slog.Logger) (*Recorder, error) {
-	k, err := kbpf.Load(kbpf.Options{RingBufBytes: cfg.RingBufBytes})
+	k, err := kbpf.Load(kbpf.Options{RingBufBytes: cfg.RingBufBytes, SchedBackend: cfg.SchedBackend})
 	if err != nil {
 		return nil, err
 	}
@@ -710,6 +711,8 @@ type Status struct {
 	QueueDropped   uint64            `json:"userspace_queue_dropped"`
 	Policy         Policy            `json:"policy"`
 	TriggerRules   []trigger.RuleStatus `json:"trigger_rules"`
+	SchedBackend   string            `json:"sched_backend"`
+	SchedBackendNote string          `json:"sched_backend_note,omitempty"`
 }
 
 func (r *Recorder) Status() Status {
@@ -718,6 +721,7 @@ func (r *Recorder) Status() Status {
 	mode, _ := r.modeConfig()
 	s := Status{State: r.state, Mode: mode, GovernorLevel: r.govLevel, Node: r.node, Rolling: r.buf.Stats(),
 		TriggerCounts: map[string]uint64{}, AttachedHooks: r.attached, FailedHooks: r.attachFailed,
+		SchedBackend: r.k.Backend, SchedBackendNote: r.k.BackendNote,
 		MapMemory: r.k.MapMemory(), Received: r.received.Load(), QueueDropped: r.queueDropped.Load(), Policy: r.cfg.Policy,
 		TriggerRules: r.trg.Status()}
 	now := event.MonoNow()

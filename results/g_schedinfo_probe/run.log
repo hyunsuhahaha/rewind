@@ -1,0 +1,8 @@
+[23:38:27] agreement under 4 loads
+[23:39:18] cost: switch throughput none | si_only | rewind(tls), 5 reps
+[23:39:58]   rep 1 done
+[23:40:37]   rep 2 done
+[23:41:17]   rep 3 done
+[23:41:56]   rep 4 done
+[23:42:36]   rep 5 done
+[23:42:36] bpf_stats: si_only under switch

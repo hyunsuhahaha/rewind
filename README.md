@@ -13,7 +13,7 @@
 - 유실·필터·샘플링·ageing을 구분한 Prometheus 자기 관측 지표
 - React 조사 대시보드(Timeline → 원본 이벤트 → 프로세스 식별자 추적, 번들 검증과 export)
 
-문서: [설계와 트레이드오프](docs/design.md) · [관측 한계](docs/limitations.md) · [실험·벤치마크 결과](docs/results.md)
+문서: [설계와 트레이드오프](docs/design.md) · [관측 한계](docs/limitations.md) · [실험·벤치마크 결과](docs/results.md) · [관찰자 효과 최적화 (전/후 데이터)](docs/optimization.md)
 
 ## 요구사항
 - Linux 커널 5.8+ (BTF, `CONFIG_DEBUG_INFO_BTF=y`), cgroup v2, PSI (`/proc/pressure`). 검증 환경은 6.6
