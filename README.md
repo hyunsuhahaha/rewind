@@ -153,4 +153,4 @@ curl -XPOST 127.0.0.1:9090/api/trigger -H 'Content-Type: application/json' -d '{
 
 ## 범위
 
-단일 노드 에이전트와 pull 방식 플릿 콘솔까지다. 수집하지 않는 것: 패킷 payload, HTTP body, 인증 정보, TLS 평문. Kubernetes DaemonSet/Helm, Alertmanager 연동은 다음 단계다. 측정 환경이 WSL2 단일 호스트라는 한계는 각 문서에 적어 두었다.
+단일 노드 에이전트와 pull 방식 플릿 콘솔까지다. 수집하지 않는 것: 패킷 payload, HTTP body, 인증 정보, TLS 평문. `deploy/helm/rewind`(DaemonSet, privileged 대신 CAP_BPF/CAP_PERFMON)는 클러스터에서 검증하지 않은 초안이다. Alertmanager 연동은 다음 단계다. 측정 환경이 WSL2 단일 호스트라는 한계는 각 문서에 적어 두었다.
