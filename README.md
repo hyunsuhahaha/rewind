@@ -1,6 +1,6 @@
 <h1 align="center">REWIND</h1>
-<p align="center"><b>Linux 노드용 eBPF 장애 기록기</b><br>
-장애가 감지되면 직전 최대 2분과 이후 30초의 커널 이벤트, 프로세스·소켓·cgroup 상태를 하나의 번들로 남긴다.</p>
+<p align="center"><b>장애 당시의 노드 상황을 사후에 재현하기 위한 eBPF 기반 기록기</b><br>
+<b>낮은 관측 오버헤드</b>로 상시 실행 · 장애 감지 시 전후의 커널 이벤트와 프로세스·소켓·cgroup 상태 보존</p>
 
 <p align="center">
   <img src="docs/img/rewind.gif" alt="장애 구간을 되감으며 소켓·프로세스 테이블을 재구성하는 화면" width="900"><br>
