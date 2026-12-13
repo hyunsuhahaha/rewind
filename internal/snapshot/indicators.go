@@ -450,7 +450,7 @@ func rates(a, b *Keyframe, t tops) map[string]float64 {
 			// cannot make the total go backwards
 			retr := cdelta(na.TCP, nb.TCP, "RetransSegs")
 			tmo := cdelta(na.TCPExt, nb.TCPExt, "TCPTimeouts")
-			lo := cdelta(na.TCPExt, nb.TCPExt, "ListenOverflows") + cdelta(na.TCPExt, nb.TCPExt, "ListenDrops")
+			lo := listenDrops(na.TCPExt, nb.TCPExt)
 			var loBy, retrBy map[string]float64
 			hostNS := hostNetNS(b.Processes)
 			if t != nil {
@@ -472,7 +472,7 @@ func rates(a, b *Keyframe, t tops) map[string]float64 {
 					continue
 				}
 				dr := cdelta(p.TCP, c.TCP, "RetransSegs")
-				dl := cdelta(p.TCPExt, c.TCPExt, "ListenOverflows") + cdelta(p.TCPExt, c.TCPExt, "ListenDrops")
+				dl := listenDrops(p.TCPExt, c.TCPExt)
 				retr += dr
 				tmo += cdelta(p.TCPExt, c.TCPExt, "TCPTimeouts")
 				lo += dl
@@ -1017,6 +1017,15 @@ func ud(a, b uint64) float64 {
 		return 0
 	}
 	return float64(b - a)
+}
+
+// listenDrops: SYNs/ACKs dropped at a listener between two TcpExt reads.
+// The kernel counts every accept-queue overflow in BOTH ListenOverflows and
+// ListenDrops (tcp_listendrop() runs on the overflow path too), so their sum
+// counts each overflow twice. ListenDrops alone is the superset; the max only
+// covers a kernel that does not report it.
+func listenDrops(a, b map[string]uint64) float64 {
+	return max(cdelta(a, b, "ListenDrops"), cdelta(a, b, "ListenOverflows"))
 }
 
 func cdelta(a, b map[string]uint64, k string) float64 {

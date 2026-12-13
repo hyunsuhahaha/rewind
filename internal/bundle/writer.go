@@ -270,20 +270,11 @@ func partition(pre, post *rolling.Snapshot, freeze uint64) (a, b []event.Record,
 	return a, b, moved
 }
 
+// writeEvents writes recs (sorted by kernel timestamp) as gzip'd JSON lines,
+// keeping at most maxEvents events and about maxBytes compressed bytes. When
+// it has to drop events it drops the ones farthest from the trigger: the
+// oldest pre events, the newest post events. It returns the number dropped.
 func writeEvents(path string, recs []event.Record, cv *event.Converter, maxEvents int, maxBytes int64) (FileEntry, Window, int, error) {
-	fe := FileEntry{Name: filepath.Base(path)}
-	var win Window
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640)
-	if err != nil {
-		return fe, win, 0, err
-	}
-	defer f.Close()
-	h := sha256.New()
-	cw := &countWriter{w: io.MultiWriter(f, h)}
-	gz, _ := gzip.NewWriterLevel(cw, gzip.BestSpeed)
-	bw := bufio.NewWriterSize(gz, 256<<10)
-	enc := json.NewEncoder(bw)
-
 	sort.SliceStable(recs, func(i, j int) bool { return recs[i].Ts() < recs[j].Ts() })
 	trunc := 0
 	isPre := filepath.Base(path) == "pre-events.jsonl.gz"
@@ -295,13 +286,50 @@ func writeEvents(path string, recs []event.Record, cv *event.Converter, maxEvent
 			recs = recs[:maxEvents]
 		}
 	}
+	// The byte cap can only be checked while encoding, oldest first, so a pre
+	// stream that overflows it would lose its NEWEST events (the ones next to
+	// the trigger). When that happens, re-encode only the newest events that
+	// fit at the observed compressed size per event, with a 10% margin.
+	start := 0
+	for attempt := 0; ; attempt++ {
+		fe, win, n, capped, err := encodeEvents(path, recs[start:], cv, maxBytes)
+		if err != nil || !capped || !isPre || attempt == 3 || n == 0 {
+			return fe, win, trunc + start + (len(recs) - start - n), err
+		}
+		perEvent := float64(fe.Bytes) / float64(n)
+		keep := int(float64(maxBytes) / perEvent * 0.9)
+		keep = max(1, min(keep, n-1))
+		start = len(recs) - keep
+		if err := os.Remove(path); err != nil {
+			return fe, win, trunc, err
+		}
+	}
+}
+
+// encodeEvents writes recs in order until about maxBytes compressed bytes
+// were written. It returns how many it wrote and whether the cap stopped it.
+func encodeEvents(path string, recs []event.Record, cv *event.Converter, maxBytes int64) (FileEntry, Window, int, bool, error) {
+	fe := FileEntry{Name: filepath.Base(path)}
+	var win Window
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640)
+	if err != nil {
+		return fe, win, 0, false, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	cw := &countWriter{w: io.MultiWriter(f, h)}
+	gz, _ := gzip.NewWriterLevel(cw, gzip.BestSpeed)
+	bw := bufio.NewWriterSize(gz, 256<<10)
+	enc := json.NewEncoder(bw)
+
+	capped := false
 	for i, r := range recs {
 		if cw.n > maxBytes {
-			trunc += len(recs) - i
+			capped = true
 			break
 		}
 		if err := enc.Encode(event.Decode(r, uint64(i), cv.WallString(r.Ts()))); err != nil {
-			return fe, win, trunc, err
+			return fe, win, int(win.Events), capped, err
 		}
 		if win.FromMonoNs == 0 {
 			win.FromMonoNs = r.Ts()
@@ -309,16 +337,16 @@ func writeEvents(path string, recs []event.Record, cv *event.Converter, maxEvent
 		win.Events++
 	}
 	if err := bw.Flush(); err != nil {
-		return fe, win, trunc, err
+		return fe, win, int(win.Events), capped, err
 	}
 	if err := gz.Close(); err != nil {
-		return fe, win, trunc, err
+		return fe, win, int(win.Events), capped, err
 	}
 	if err := f.Sync(); err != nil {
-		return fe, win, trunc, err
+		return fe, win, int(win.Events), capped, err
 	}
 	fe.Bytes, fe.SHA256, fe.Events = cw.n, hex.EncodeToString(h.Sum(nil)), win.Events
-	return fe, win, trunc, nil
+	return fe, win, int(win.Events), capped, nil
 }
 
 func writeJSON(path string, v any) error {
