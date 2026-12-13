@@ -186,6 +186,10 @@ type Recorder struct {
 	comps             map[string]snapshot.Component
 	collectionHealth  atomic.Pointer[CollectionHealth]
 
+	// operator focus filter (Controls.FocusTgid/FocusCgroup), guarded by mu
+	focusTgid   uint32
+	focusCgroup uint64
+
 	ctl    Controls // guarded by mu; written only by the Run goroutine
 	ctlLog *controlLog
 	ctlCh  chan controlReq
@@ -246,13 +250,21 @@ func (r *Recorder) initKeyframes() {
 	if !kc.Enabled {
 		return
 	}
+	// Build everything first, publish under r.mu at the end: the controls can
+	// enable keyframes at runtime while API goroutines read these fields in
+	// Status() under r.mu.
+	var (
+		col          snapshot.Collector
+		iter         *snapshot.Iter
+		method, note string
+	)
 	switch kc.Method {
 	case "procfs":
-		r.kfCol, r.kfMethod = snapshot.Fallback(), "procfs+sock_diag"
+		col, method = snapshot.Fallback(), "procfs+sock_diag"
 	default:
 		it, err := snapshot.LoadIter()
 		if err == nil {
-			r.kfIter, r.kfCol, r.kfMethod = it, it, "bpf_iter"
+			iter, col, method = it, it, "bpf_iter"
 			it.HostNetNSOnly = kc.HostNetNSOnly
 			if !kc.HostNetNSOnly {
 				r.smp.NetNSProcs = func() map[uint32]string {
@@ -276,15 +288,14 @@ func (r *Recorder) initKeyframes() {
 			r.log.Error("state keyframes disabled: BPF iterators unavailable", "err", err)
 			return
 		} else {
-			r.kfCol, r.kfMethod, r.kfNote = snapshot.Fallback(), "procfs+sock_diag", "BPF iterators unavailable: "+err.Error()
+			col, method, note = snapshot.Fallback(), "procfs+sock_diag", "BPF iterators unavailable: "+err.Error()
 			r.log.Warn("state keyframes: falling back to procfs + sock_diag", "err", err)
 		}
 	}
 	// keep keyframes as long as events (plus one interval for the reconstruction base)
 	age := uint64(r.cfg.Rolling.Retention) + uint64(max(kc.EveryNormal, 1))*uint64(time.Second)
-	r.kfStore = snapshot.NewStore(age, kc.MaxBytes)
-	r.det = snapshot.NewDetector()
-	r.kfStore.Delta = kc.MemDelta
+	store := snapshot.NewStore(age, kc.MaxBytes)
+	store.Delta = kc.MemDelta
 	r.smp.ProcSource = func(buf []sysinfo.ProcCPU) []sysinfo.ProcCPU {
 		if r.kfLast == nil {
 			return sysinfo.ScanProcs(buf)
@@ -295,6 +306,10 @@ func (r *Recorder) initKeyframes() {
 		}
 		return buf
 	}
+	r.mu.Lock()
+	r.kfCol, r.kfIter, r.kfMethod, r.kfNote = col, iter, method, note
+	r.kfStore, r.det = store, snapshot.NewDetector()
+	r.mu.Unlock()
 }
 
 // takeKeyframe reads one keyframe and stores it. Called from the Run goroutine
@@ -372,7 +387,11 @@ func (r *Recorder) applyConfig() error {
 	if r.cfg.ContinuousDump != "" {
 		level = 0 // the baseline must not adapt, by definition
 	}
-	return r.k.SetConfig(r.cfg.Policy.Kernel(mc, level))
+	kc := r.cfg.Policy.Kernel(mc, level)
+	if r.cfg.ContinuousDump == "" { // the baseline records everything
+		kc.FocusTgid, kc.FocusCgroup = r.focusTgid, r.focusCgroup
+	}
+	return r.k.SetConfig(kc)
 }
 
 // Run blocks until ctx is cancelled.
@@ -934,14 +953,7 @@ func (r *Recorder) Status() Status {
 	if r.inc != nil {
 		s.IncidentID = r.inc.id
 	}
-	if r.kfStore != nil {
-		s.Keyframes = &KeyframeStatus{Method: r.kfMethod, Note: r.kfNote, Taken: r.kfTaken.Load(), Store: r.kfStore.Stats(now), Last: r.kfLastCost.Load()}
-		if r.det != nil {
-			ds := r.det.Stats()
-			s.Keyframes.Detector = &ds
-		}
-		s.Keyframes.NetNS = r.kfNSCost.Load()
-	}
+	s.Keyframes = r.keyframeStatus(now)
 	if ls, ok := r.smp.Last(); ok {
 		s.LastSample = &ls
 	}
@@ -954,6 +966,20 @@ func (r *Recorder) Status() Status {
 		s.TriggerCounts[k] = v
 	}
 	return s
+}
+
+// keyframeStatus: caller holds r.mu.
+func (r *Recorder) keyframeStatus(now uint64) *KeyframeStatus {
+	if r.kfStore == nil {
+		return nil
+	}
+	ks := &KeyframeStatus{Method: r.kfMethod, Note: r.kfNote, Taken: r.kfTaken.Load(), Store: r.kfStore.Stats(now), Last: r.kfLastCost.Load()}
+	if r.det != nil {
+		ds := r.det.Stats()
+		ks.Detector = &ds
+	}
+	ks.NetNS = r.kfNSCost.Load()
+	return ks
 }
 
 // stateRules converts the enabled state rules of the trigger policy (which
