@@ -164,3 +164,20 @@ func TestBaselineDoesNotRatchetWithSlowOnset(t *testing.T) {
 	thr, _, _ := e.Effective(0)
 	t.Fatalf("slow onset never fired: threshold %.1f -> %.1f", thr0, thr)
 }
+
+// A rule whose trigger the recorder could not accept is re-armed and fires
+// again while its signal is still above threshold.
+func TestRearmFiresSustainedSignal(t *testing.T) {
+	e := NewEngine(onlyCPU())
+	fired := 0
+	for i := 0; i < 10; i++ {
+		fired += len(e.Evaluate(cpu(90)))
+	}
+	if fired != 1 {
+		t.Fatalf("fired %d, want 1", fired)
+	}
+	e.Rearm("cpu_psi")
+	if len(e.Evaluate(cpu(90))) != 1 {
+		t.Fatal("re-armed rule with a sustained signal did not fire")
+	}
+}

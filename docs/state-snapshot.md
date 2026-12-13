@@ -293,7 +293,7 @@ cilium/ebpf v0.16은 cgroup iterator의 link 옵션(루트 fd, 순회 순서)을
 | 디스크 포화 | fio 4k randwrite, iodepth 32 ×4 | disk.busiest_util_pct, avg_queue | 100% (0.2–0.4), 큐 98–104 (0.01) |
 | TCP 손실 | netem 15% (전용 veth) | netstat.tcp_retrans_segs_per_s | 62–81 /s (0) |
 | CLOSE_WAIT 누수 | close 안 하는 서버 | **socket**.close_wait | 300 (0) |
-| listen 큐 넘침 | backlog 8, accept 안 함, 400 연결 | netstat.listen_overflows, socket.listen_queue_full | 6,290건 (0), 1개 (0) |
+| listen 큐 넘침 | backlog 8, accept 안 함, 400 연결 | netstat.listen_overflows, socket.listen_queue_full | 6,290건⁽ᵃ⁾ (0), 1개 (0) |
 | fork 폭주 | pids.max 400 cgroup에서 fork 루프 | **cgroup**.max_pids_pct, process.process_count | 99.8% (0.7), 431개 (32) |
 | dentry 폭증 | 없는 경로 stat 반복 | **slab**.top_cache_growth_mb (= `dentry`), memory.slab_growth_mb | +238–706 MB (0) |
 | **무장애 대조군** | 없음 | — | 3회 중 1회 `listen_overflows` = 1 (오탐 1건) |
@@ -306,6 +306,8 @@ cilium/ebpf v0.16은 cgroup iterator의 link 옵션(루트 fd, 순회 순서)을
 - fork 폭주의 `sched.forks_per_s`: pids 한도에 곧바로 막혀 fork가 **실패**했다. 실패한 fork는 `/proc/stat processes`에 잡히지 않는다(값 2–4/s). 원인은 cgroup pids가 짚었다.
 
 정답 외에 매번 뜬 지표는 모두 설명 가능한 2차 효과였다. CPU 포화 → cgroup CPU 압박, 스로틀링 → run-queue 대기, OOM → memory.max 이벤트, 디스크 포화 → 인터럽트·ctx switch, listen 넘침 → SYN 재전송과 타임아웃.
+
+(a) 측정 당시 지표는 `ListenOverflows + ListenDrops`였다. 커널은 accept 큐 overflow마다 두 카운터를 모두 올리므로 overflow 1건이 2로 셌다. 지금은 `ListenDrops`(상위 집합)만 센다. 임계값 10은 그대로라서 실제 감도는 drop 5건에서 10건으로 바뀌었다. 재측정 전.
 
 **무장애 대조군의 오탐 1건**은 실제로 커널이 연결 1개를 버린 사건이다(`ListenOverflows` +1). "1건이라도 있으면 표시"로 정의한 카운터형 지표라서 생긴 결과다. 데이터를 본 뒤에 임계값을 올리지 않았다. 대시보드에는 값과 기준선이 함께 나오므로 1건인지 6,290건인지는 바로 구분된다.
 
