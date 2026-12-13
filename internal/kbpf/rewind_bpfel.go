@@ -19,7 +19,7 @@ type rewindRqInfo struct {
 	Pid         uint32
 	Tid         uint32
 	IssuerSrc   uint32
-	Pad         uint32
+	InFocus     uint32
 	Comm        [16]int8
 }
 

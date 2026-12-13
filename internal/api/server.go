@@ -52,16 +52,60 @@ type Server struct {
 	// every request except /readyz: bundles hold process lists, command
 	// names and socket tables of the whole node.
 	ReadToken string
+	// AllowedHosts: host names (besides IP literals and localhost) accepted
+	// in the Host header. Anything else is refused: a DNS-rebinding page
+	// reaches a loopback listener with its own name as Host.
+	AllowedHosts []string
 
-	mu    sync.Mutex
-	cache map[string]any
+	mu      sync.Mutex
+	cache   map[string]any
+	order   []string      // cache keys, oldest first
+	analyze chan struct{} // one reanalysis at a time
+}
+
+// cache bounds: decoded bundle state (keyframes + socket events) is the
+// heavy entry, a few MB per bundle; timelines are small
+const (
+	maxCacheEntries = 32
+	maxStateEntries = 4
+)
+
+// cachePut: caller holds s.mu. Evicts the oldest entry, or the oldest
+// state entry when there are too many of those.
+func (s *Server) cachePut(key string, v any) {
+	if _, ok := s.cache[key]; !ok {
+		s.order = append(s.order, key)
+	}
+	s.cache[key] = v
+	isState := func(k string) bool { return strings.HasPrefix(k, "state:") }
+	for {
+		states, victim := 0, -1
+		for i, k := range s.order {
+			if isState(k) {
+				if states++; victim < 0 {
+					victim = i
+				}
+			}
+		}
+		switch {
+		case states > maxStateEntries:
+		case len(s.order) > maxCacheEntries:
+			victim = 0
+		default:
+			return
+		}
+		delete(s.cache, s.order[victim])
+		s.order = append(s.order[:victim], s.order[victim+1:]...)
+	}
 }
 
 func (s *Server) Handler() http.Handler {
 	s.cache = map[string]any{}
+	s.analyze = make(chan struct{}, 1)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/status", s.status)
 	mux.HandleFunc("GET /readyz", s.ready)
+	mux.HandleFunc("GET /livez", s.live)
 	mux.HandleFunc("POST /api/trigger", s.trigger)
 	mux.HandleFunc("GET /api/node", s.nodeView)
 	mux.HandleFunc("GET /api/control", s.getControls)
@@ -85,7 +129,31 @@ func (s *Server) Handler() http.Handler {
 		errJSON(w, http.StatusNotFound, "no such endpoint")
 	})
 	mux.Handle("GET /", UI())
-	return secHeaders(readGuard(mux, s.ReadToken, s.Token))
+	return secHeaders(HostGuard(readGuard(mux, s.ReadToken, s.Token), s.AllowedHosts))
+}
+
+// HostGuard refuses requests whose Host header is a name other than
+// localhost or one of allowed (IP literals always pass). Loopback trust
+// and same-origin checks both assume the browser talks to us under our own
+// name; DNS rebinding breaks that by pointing an attacker's name at
+// 127.0.0.1, so the page's requests arrive from loopback with Origin == Host.
+func HostGuard(h http.Handler, allowed []string) http.Handler {
+	ok := map[string]bool{"localhost": true}
+	for _, a := range allowed {
+		ok[strings.ToLower(strings.TrimSuffix(a, "."))] = true
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := r.Host
+		if hh, _, err := net.SplitHostPort(host); err == nil {
+			host = hh
+		}
+		host = strings.ToLower(strings.TrimSuffix(strings.Trim(host, "[]"), "."))
+		if net.ParseIP(host) != nil || ok[host] || strings.HasSuffix(host, ".localhost") {
+			h.ServeHTTP(w, r)
+			return
+		}
+		errJSON(w, http.StatusForbidden, "host "+strconv.Quote(host)+" not allowed: reach the agent by IP or localhost, or add the name with --allow-host")
+	})
 }
 
 // readGuard requires the read (or control) token from non-loopback clients.
@@ -95,7 +163,7 @@ func readGuard(h http.Handler, read, control string) http.Handler {
 		return h
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/readyz" || isLoopbackRemote(r) {
+		if r.URL.Path == "/readyz" || r.URL.Path == "/livez" || isLoopbackRemote(r) {
 			h.ServeHTTP(w, r)
 			return
 		}
@@ -185,6 +253,18 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 		code = http.StatusServiceUnavailable
 	}
 	writeJSON(w, code, h)
+}
+
+// live: the control loop still ticks. Separate from readiness so a stuck
+// loop restarts the pod while a collection failure only takes it out of
+// rotation.
+func (s *Server) live(w http.ResponseWriter, r *http.Request) {
+	a, ok := s.Live.(interface{ Alive() bool })
+	if s.Live == nil || !ok || a.Alive() {
+		writeJSON(w, 200, map[string]bool{"alive": true})
+		return
+	}
+	writeJSON(w, http.StatusServiceUnavailable, map[string]bool{"alive": false})
 }
 
 // nodeView: the node and its workloads (one per network namespace) from the
@@ -466,10 +546,7 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request) {
 	res := map[string]any{"bucket_ms": bms, "trigger_mono_ns": m.Trigger.TsMonoNs, "freeze_mono_ns": m.Observation.Pre.ToMonoNs,
 		"buckets": out, "totals": totals, "note": "computed from raw recorded events; compare totals with manifest event counts"}
 	s.mu.Lock()
-	if len(s.cache) > 64 {
-		s.cache = map[string]any{}
-	}
-	s.cache[key] = res
+	s.cachePut(key, res)
 	s.mu.Unlock()
 	writeJSON(w, 200, res)
 }
@@ -482,9 +559,21 @@ func (s *Server) verify(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, bundle.Verify(d))
 }
 
+// reanalyze rewrites nothing but reads and re-scores a whole bundle: it is
+// guarded like a mutation (the agent has no CPU limit) and runs one at a time.
 func (s *Server) reanalyze(w http.ResponseWriter, r *http.Request) {
+	if !s.mutationAllowed(w, r) {
+		return
+	}
 	d, ok := s.dir(w, r)
 	if !ok {
+		return
+	}
+	select {
+	case s.analyze <- struct{}{}:
+		defer func() { <-s.analyze }()
+	default:
+		errJSON(w, http.StatusTooManyRequests, "a reanalysis is already running")
 		return
 	}
 	res, err := analysis.Dir(d)
@@ -548,7 +637,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 		}
 		sd = &stateData{kfs: kfs, evs: evs, evFirst: first}
 		s.mu.Lock()
-		s.cache[key] = sd
+		s.cachePut(key, sd)
 		s.mu.Unlock()
 	}
 	at, _ := strconv.ParseUint(r.URL.Query().Get("at"), 10, 64)

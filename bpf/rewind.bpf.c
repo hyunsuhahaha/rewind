@@ -94,7 +94,7 @@ struct rq_info {
 	__u32 pid;
 	__u32 tid;
 	__u32 issuer_src;
-	__u32 _pad;
+	__u32 in_focus; /* issuer matched the focus filter when the request was seen */
 	char comm[RW_COMM_LEN];
 };
 
@@ -183,11 +183,48 @@ static __always_inline int should_emit(int src, __u64 val, __u64 thresh, __u32 s
 	return 0;
 }
 
-static __always_inline int focus_ok(struct rw_config *c, __u32 tgid, __u64 cgid)
+#define RW_CGROUP_MAX_DEPTH 16
+
+/* kernfs_node.parent became __parent (RCU-protected) in 6.15 */
+struct kernfs_node___new {
+	struct kernfs_node *__parent;
+} __attribute__((preserve_access_index));
+struct kernfs_node___old {
+	struct kernfs_node *parent;
+} __attribute__((preserve_access_index));
+
+static __always_inline struct kernfs_node *kn_parent(struct kernfs_node *kn)
 {
-	if (c->focus_tgid && c->focus_tgid != tgid)
+	struct kernfs_node___new *n = (void *)kn;
+	if (bpf_core_field_exists(n->__parent))
+		return BPF_CORE_READ(n, __parent);
+	struct kernfs_node___old *o = (void *)kn;
+	if (bpf_core_field_exists(o->parent))
+		return BPF_CORE_READ(o, parent);
+	return NULL;
+}
+
+/* kn is the cgroup want or one of its descendants: a pod-level focus id
+ * matches the pod's container cgroups */
+static __always_inline int cg_within(struct kernfs_node *kn, __u64 want)
+{
+	for (int i = 0; i < RW_CGROUP_MAX_DEPTH; i++) {
+		if (!kn)
+			return 0;
+		if (BPF_CORE_READ(kn, id) == want)
+			return 1;
+		kn = kn_parent(kn);
+	}
+	return 0;
+}
+
+static __always_inline int focus_task_ok(struct rw_config *c, struct task_struct *t)
+{
+	if (!c->focus_tgid && !c->focus_cgroup)
+		return 1;
+	if (c->focus_tgid && c->focus_tgid != BPF_CORE_READ(t, tgid))
 		return 0;
-	if (c->focus_cgroup && c->focus_cgroup != cgid)
+	if (c->focus_cgroup && !cg_within(BPF_CORE_READ(t, cgroups, dfl_cgrp, kn), c->focus_cgroup))
 		return 0;
 	return 1;
 }
@@ -266,7 +303,7 @@ static __always_inline void sched_measured(struct rw_config *c, struct task_stru
 		tgid = BPF_CORE_READ(next, tgid);
 		cgid = task_cgroup_id(next);
 		have_ids = 1;
-		if (!focus_ok(c, tgid, cgid)) {
+		if (!focus_task_ok(c, next)) {
 			stat_inc(RW_SRC_SCHED * RW_ST_PER_SRC + RW_ST_FILTERED);
 			return;
 		}
@@ -303,8 +340,10 @@ int BPF_PROG(rw_sched_switch, bool preempt, struct task_struct *prev, struct tas
 	if (!enabled(c, RW_SRC_SCHED))
 		return 0;
 
-	/* prev is still runnable -> it goes back to the run queue and waits again */
-	if (task_state(prev) == TASK_RUNNING)
+	/* prev is still runnable -> it goes back to the run queue and waits again.
+	 * A preempted task stays on the run queue even if it had already set a
+	 * sleeping state (set_current_state() before schedule()). */
+	if (preempt || task_state(prev) == TASK_RUNNING)
 		sched_enqueue(prev, RW_SCHED_PREEMPT);
 
 	__u32 tid = BPF_CORE_READ(next, pid);
@@ -362,7 +401,7 @@ int BPF_PROG(rw_sched_switch_t, bool preempt, struct task_struct *prev, struct t
 	if (!enabled(c, RW_SRC_SCHED))
 		return 0;
 
-	if (prev->__state == TASK_RUNNING)
+	if (preempt || prev->__state == TASK_RUNNING)
 		sched_enqueue_tls(prev, RW_SCHED_PREEMPT);
 
 	__u32 tid = next->pid;
@@ -392,9 +431,10 @@ int BPF_PROG(rw_sched_exit, struct task_struct *p)
 /* Block request issue -> complete latency                             */
 /* ------------------------------------------------------------------ */
 
-static __always_inline void fill_current(struct rq_info *ri, __u32 src)
+static __always_inline void fill_current(struct rw_config *c, struct rq_info *ri, __u32 src)
 {
 	struct task_struct *t = bpf_get_current_task_btf();
+	ri->in_focus = focus_task_ok(c, t);
 	__u64 pt = bpf_get_current_pid_tgid();
 	ri->pid = pt >> 32;
 	ri->tid = (__u32)pt;
@@ -402,6 +442,24 @@ static __always_inline void fill_current(struct rq_info *ri, __u32 src)
 	ri->task_start_ns = BPF_CORE_READ(t, group_leader, start_time);
 	ri->issuer_src = src;
 	bpf_get_current_comm(ri->comm, sizeof(ri->comm));
+}
+
+/* request -> gendisk: request_queue.disk on recent kernels, request.rq_disk
+ * on older ones (removed in 5.17). Field-existence relocations resolve to 0
+ * on a kernel without the field instead of failing the whole object load. */
+struct request___old {
+	struct gendisk *rq_disk;
+} __attribute__((preserve_access_index));
+
+static __always_inline struct gendisk *rq_disk(struct request *rq)
+{
+	struct request_queue *q = BPF_CORE_READ(rq, q);
+	if (bpf_core_field_exists(q->disk))
+		return BPF_CORE_READ(q, disk);
+	struct request___old *ro = (void *)rq;
+	if (bpf_core_field_exists(ro->rq_disk))
+		return BPF_CORE_READ(ro, rq_disk);
+	return NULL;
 }
 
 SEC("tp_btf/block_rq_insert")
@@ -412,7 +470,7 @@ int BPF_PROG(rw_block_rq_insert, struct request *rq)
 		return 0;
 	__u64 key = (__u64)rq;
 	struct rq_info ri = {};
-	fill_current(&ri, RW_ISSUER_INSERT);
+	fill_current(c, &ri, RW_ISSUER_INSERT);
 	bpf_map_update_elem(&rq_infos, &key, &ri, BPF_ANY);
 	return 0;
 }
@@ -432,7 +490,7 @@ int BPF_PROG(rw_block_rq_issue, struct request *rq)
 	}
 	/* no insert seen (direct issue / bypass): attribute to the issuing context */
 	struct rq_info nri = {};
-	fill_current(&nri, RW_ISSUER_ISSUE);
+	fill_current(c, &nri, RW_ISSUER_ISSUE);
 	nri.issue_ts = now;
 	bpf_map_update_elem(&rq_infos, &key, &nri, BPF_ANY);
 	return 0;
@@ -461,7 +519,8 @@ int BPF_PROG(rw_block_rq_complete, struct request *rq, blk_status_t error, unsig
 	hist_add(1, delta);
 	stat_add(RW_ST_BLOCK_LAT_SUM, delta);
 
-	if (!focus_ok(c, info.pid, info.cgroup_id)) {
+	/* the issuer, not the I/O's owner: writeback is issued by kworkers */
+	if (!info.in_focus) {
 		stat_inc(RW_SRC_BLOCK * RW_ST_PER_SRC + RW_ST_FILTERED);
 		return 0;
 	}
@@ -471,7 +530,7 @@ int BPF_PROG(rw_block_rq_complete, struct request *rq, blk_status_t error, unsig
 	struct rw_event *e = reserve(RW_SRC_BLOCK);
 	if (!e)
 		return 0;
-	struct gendisk *disk = BPF_CORE_READ(rq, q, disk);
+	struct gendisk *disk = rq_disk(rq);
 	__u32 major = 0, minor = 0;
 	if (disk) {
 		major = BPF_CORE_READ(disk, major);
