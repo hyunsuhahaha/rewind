@@ -223,9 +223,11 @@ func (s *Sampler) Tick(mode string, scanProcs bool) (Sample, bool) {
 		s.clock.Add(cp)
 		smp.TsWall = cp.Wall.UTC().Format("2006-01-02T15:04:05.000Z07:00")
 	}
-	if dt := cpu.Total - s.prevCPU.Total; dt > 0 {
-		smp.CPUUtil = round2(float64(cpu.Busy-s.prevCPU.Busy) / float64(dt))
-		smp.CPUSteal = round2(float64(cpu.Steal-s.prevCPU.Steal) / float64(dt))
+	// counters only: a backwards step (iowait may decrease, proc(5)) reads as 0, not a uint64 wrap
+	if cpu.Total > s.prevCPU.Total {
+		dt := float64(cpu.Total - s.prevCPU.Total)
+		smp.CPUUtil = round2(min(cdelta(s.prevCPU.Busy, cpu.Busy)/dt, 1))
+		smp.CPUSteal = round2(min(cdelta(s.prevCPU.Steal, cpu.Steal)/dt, 1))
 	}
 	for _, d := range disks {
 		p, ok := s.prevDisk[d.Name]
@@ -310,4 +312,11 @@ func (s *Sampler) Last() (Sample, bool) {
 		return Sample{}, false
 	}
 	return s.ring[len(s.ring)-1], true
+}
+
+func cdelta(a, b uint64) float64 {
+	if b < a {
+		return 0
+	}
+	return float64(b - a)
 }

@@ -182,6 +182,8 @@ type Recorder struct {
 	kfTaken           atomic.Uint64
 	kfMu              sync.Mutex // collectors reuse read buffers: one keyframe at a time
 	kfOn              bool       // operator switch (guarded by kfMu)
+	lastTick          atomic.Uint64
+	bgWG              sync.WaitGroup // trigger keyframes: waited for before the collectors close
 	compModes         map[string]string
 	comps             map[string]snapshot.Component
 	collectionHealth  atomic.Pointer[CollectionHealth]
@@ -416,6 +418,7 @@ func (r *Recorder) Run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			r.shutdown()
+			r.bgWG.Wait()
 			rd.Close()
 			readerWG.Wait()
 			r.stopDump()
@@ -474,6 +477,7 @@ func (r *Recorder) readLoop(rd *ringbuf.Reader) {
 }
 
 func (r *Recorder) onTick(n int) {
+	r.lastTick.Store(event.MonoNow())
 	scan := r.state == Capturing || n%2 == 0
 	r.kfLast = nil
 	r.kfMu.Lock()
@@ -654,7 +658,8 @@ func (r *Recorder) startIncident(t trigger.Trigger) {
 	r.kfMu.Unlock()
 	if r.kfStore != nil && kfOn {
 		// state right after the trigger; off the lock-holding path
-		go func() { r.takeKeyframe("trigger") }()
+		r.bgWG.Add(1)
+		go func() { defer r.bgWG.Done(); r.takeKeyframe("trigger") }()
 	}
 	r.log.Info("incident started", "id", inc.id, "trigger", t.Type, "pre_events", snap.Events,
 		"pre_seconds", float64(snap.LastTs-snap.FirstTs)/1e9, "category", inc.category)
@@ -921,6 +926,76 @@ type CollectionHealth struct {
 	Errors   map[string]string `json:"errors"`
 	Backends map[string]string `json:"backends"`
 	Disabled []string          `json:"disabled,omitempty"`
+	// Reason the agent is not ready, when it is not.
+	Reason string `json:"reason,omitempty"`
+	// Seconds since the control loop last ticked / the last keyframe was
+	// collected (filled by Readiness; -1 = never).
+	LoopAgeSec     float64 `json:"loop_age_s"`
+	KeyframeAgeSec float64 `json:"keyframe_age_s"`
+	// KeyframesOff: the operator switched keyframes off; nothing to check.
+	KeyframesOff bool `json:"keyframes_off,omitempty"`
+
+	checkedMono uint64
+}
+
+// Ready conditions (Readiness): the control loop ticked within
+// loopStaleSec, and either keyframes are off or the last one was collected
+// within keyframeStale(every) without a periodic-collection error.
+const loopStaleSec = 10
+
+func keyframeStaleSec(every int) float64 { return max(5*float64(every), 15) }
+
+// Readiness evaluates collection health now. Caller must not hold r.mu.
+func (r *Recorder) Readiness() *CollectionHealth {
+	now := event.MonoNow()
+	// a keyframe stored after `now` was read is fresh, not missing: -1 only
+	// for "never" (a negative age once flapped readiness mid-run)
+	age := func(t uint64) float64 {
+		if t == 0 {
+			return -1
+		}
+		if now < t {
+			return 0
+		}
+		return float64(now-t) / 1e9
+	}
+	h := &CollectionHealth{Ready: true, Errors: map[string]string{}, Backends: map[string]string{}}
+	r.kfMu.Lock()
+	kfOn := r.kfOn
+	r.kfMu.Unlock()
+	r.mu.Lock()
+	hasStore := r.kfStore != nil
+	r.mu.Unlock()
+	if prev := r.collectionHealth.Load(); prev != nil && kfOn && hasStore {
+		*h = *prev
+		h.Errors, h.Backends = cloneMap(prev.Errors), cloneMap(prev.Backends)
+		h.Disabled = append([]string(nil), prev.Disabled...)
+		h.KeyframeAgeSec = age(prev.checkedMono)
+	} else {
+		h.KeyframeAgeSec = -1
+		h.KeyframesOff = !kfOn || !hasStore
+	}
+	h.LoopAgeSec = age(r.lastTick.Load())
+	switch {
+	case h.LoopAgeSec < 0 || h.LoopAgeSec > loopStaleSec:
+		h.Ready, h.Reason = false, "control loop has not ticked recently"
+	case h.KeyframesOff:
+		// nothing collected on purpose: ready, the status says why
+	case h.KeyframeAgeSec < 0:
+		h.Ready, h.Reason = false, "no keyframe collected yet"
+	case h.KeyframeAgeSec > keyframeStaleSec(r.cfg.Keyframes.EveryNormal):
+		h.Ready, h.Reason = false, "keyframe collection is stale"
+	case !h.Ready:
+		h.Reason = "periodic collection failed"
+	}
+	return h
+}
+
+// Alive: the control loop is still ticking (liveness probe).
+func (r *Recorder) Alive() bool {
+	t := r.lastTick.Load()
+	now := event.MonoNow()
+	return t != 0 && now >= t && now-t < 60e9
 }
 
 type KeyframeStatus struct {
@@ -936,11 +1011,12 @@ type KeyframeStatus struct {
 }
 
 func (r *Recorder) Status() Status {
+	health := r.Readiness()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	mode, _ := r.modeConfig()
 	s := Status{State: r.state, Mode: mode, GovernorLevel: r.govLevel, Node: r.node, Rolling: r.buf.Stats(),
-		Collection:    r.collectionHealth.Load(),
+		Collection:    health,
 		TriggerCounts: map[string]uint64{}, AttachedHooks: r.attached, FailedHooks: r.attachFailed,
 		SchedBackend: r.k.Backend, SchedBackendNote: r.k.BackendNote,
 		MapMemory: r.k.MapMemory(), Received: r.received.Load(), QueueDropped: r.queueDropped.Load(), Policy: r.cfg.Policy,

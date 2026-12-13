@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"rewind/internal/event"
 	"rewind/internal/kbpf"
 	"rewind/internal/snapshot"
 )
@@ -482,12 +483,16 @@ func (r *Recorder) ControlHistory(n int) []ControlChange { return r.ctlLog.histo
 
 // collectComponents adds node-state components to k per their modes.
 func (r *Recorder) collectComponents(k *snapshot.Keyframe) {
-	health := &CollectionHealth{Ready: true, Errors: map[string]string{}, Backends: map[string]string{}}
+	health := &CollectionHealth{Ready: true, Errors: map[string]string{}, Backends: map[string]string{}, checkedMono: event.MonoNow()}
 	if prev := r.collectionHealth.Load(); prev != nil {
 		for name, reason := range prev.Errors {
 			health.Errors[name] = reason
 		}
 	}
+	// a trigger-only component is read again only at the next incident: its
+	// last failure stays listed (degraded) but does not hold readiness down
+	// until then. Readiness reflects what periodic collection can recheck.
+	periodicFailed := false
 	delete(health.Errors, "tables")
 	if k.Error != "" {
 		health.Errors["tables"] = k.Error
@@ -506,26 +511,28 @@ func (r *Recorder) collectComponents(k *snapshot.Keyframe) {
 			continue
 		}
 		v, err := comp.Collect()
-		if err != nil {
-			k.Error += " " + name + ": " + err.Error()
-			health.Errors[name] = err.Error()
-			continue
+		if err == nil {
+			var b []byte
+			if b, err = json.Marshal(v); err == nil {
+				if k.Components == nil {
+					k.Components = map[string]json.RawMessage{}
+				}
+				k.Components[name] = b
+				delete(health.Errors, name)
+				continue
+			}
 		}
-		b, err := json.Marshal(v)
-		if err != nil {
-			k.Error += " " + name + ": " + err.Error()
-			health.Errors[name] = err.Error()
-			continue
+		k.Error += " " + name + ": " + err.Error()
+		health.Errors[name] = err.Error()
+		if mode == "keyframe" {
+			periodicFailed = true
 		}
-		if k.Components == nil {
-			k.Components = map[string]json.RawMessage{}
-		}
-		k.Components[name] = b
-		delete(health.Errors, name)
 	}
-	if k.Error != "" || len(health.Errors) > 0 {
-		health.Ready = false
+	if len(health.Errors) > 0 {
 		health.Degraded = true
+	}
+	if periodicFailed || health.Errors["tables"] != "" {
+		health.Ready = false
 	}
 	r.collectionHealth.Store(health)
 }
