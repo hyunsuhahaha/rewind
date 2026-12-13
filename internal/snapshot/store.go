@@ -20,6 +20,11 @@ type Keyframe struct {
 	Sockets   []Socket  `json:"sockets"`
 	// Error is set when a section failed; the other section may still be valid.
 	Error string `json:"error,omitempty"`
+	// ProcFailed/SockFailed: that section could not be read. Store.Add then
+	// carries the previous keyframe's table (and its read window) forward, so
+	// a transient failure does not look like every row being deleted.
+	ProcFailed bool `json:"proc_failed,omitempty"`
+	SockFailed bool `json:"sock_failed,omitempty"`
 	// Components: node-state component name -> its JSON (see components.go).
 	Components map[string]json.RawMessage `json:"components,omitempty"`
 }
@@ -170,6 +175,9 @@ type Store struct {
 	Delta   bool
 	seq     uint64
 	Evicted uint64
+	// Failed: keyframes not stored because no section could be read and
+	// there was no earlier keyframe to carry forward
+	Failed uint64
 }
 
 func NewStore(maxAgeNs uint64, maxBytes int) *Store {
@@ -179,6 +187,23 @@ func NewStore(maxAgeNs uint64, maxBytes int) *Store {
 func (s *Store) Add(k *Keyframe) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.cur != nil {
+		if k.ProcFailed {
+			k.Processes, k.ProcStart, k.ProcEnd = s.cur.Processes, s.cur.ProcStart, s.cur.ProcEnd
+			k.Error += " (previous process table kept)"
+		}
+		if k.SockFailed {
+			k.Sockets, k.SockStart, k.SockEnd = s.cur.Sockets, s.cur.SockStart, s.cur.SockEnd
+			k.Error += " (previous socket table kept)"
+		}
+	}
+	if k.Ts() == 0 {
+		// nothing was read and there is nothing to carry: storing it would
+		// put a zero timestamp in the ring, and the age check below would
+		// then evict the whole history
+		s.Failed++
+		return
+	}
 	s.seq++
 	k.Seq = s.seq
 	e := entry{ts: k.Ts()}
@@ -192,7 +217,7 @@ func (s *Store) Add(k *Keyframe) {
 	s.ring = append(s.ring, e)
 	s.bytes += e.bytes
 	s.cur = k
-	for len(s.ring) > 1 && (s.bytes > s.MaxBytes || (s.MaxAgeNs > 0 && e.ts-s.ring[0].ts > s.MaxAgeNs)) {
+	for len(s.ring) > 1 && (s.bytes > s.MaxBytes || (s.MaxAgeNs > 0 && e.ts > s.ring[0].ts && e.ts-s.ring[0].ts > s.MaxAgeNs)) {
 		s.evictOldest()
 	}
 }
@@ -282,11 +307,13 @@ func Take(c Collector, method, reason string) *Keyframe {
 	k.Processes, k.ProcStart, k.ProcEnd = ps, pc.StartNs, pc.EndNs
 	if err != nil {
 		k.Error = "processes: " + err.Error()
+		k.ProcFailed = true
 	}
 	ss, sc, err := c.Sockets()
 	k.Sockets, k.SockStart, k.SockEnd = ss, sc.StartNs, sc.EndNs
 	if err != nil {
 		k.Error += " sockets: " + err.Error()
+		k.SockFailed = true
 	}
 	return k
 }

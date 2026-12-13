@@ -147,6 +147,11 @@ type Recorder struct {
 	inc           *incident
 	cooldownUntil uint64
 	lastDir       string
+	// trigger type of the incident in progress or last persisted, and the
+	// rules of OTHER faults that fired while it blocked new incidents: they
+	// are re-armed when cooldown ends (see deferTrigger)
+	curTrigType   string
+	deferredRules map[string]bool
 	govLevel      int
 	lowTicks      int
 	adaptations   []Adaptation
@@ -526,8 +531,39 @@ func (r *Recorder) onTick(n int) {
 	case Cooldown:
 		if now >= r.cooldownUntil {
 			r.setState(Normal)
+			r.rearmDeferred()
 		}
 	}
+}
+
+// deferTrigger remembers a rule that fired while the node could not start a
+// new incident. Each rule disarms itself when it fires, whether or not an
+// incident was created; a different fault that keeps going past cooldown
+// would otherwise never be captured. Signals of the same fault (same trigger
+// type, or the same event category as the incident's trigger) are not
+// deferred, so one long incident does not produce a bundle every cycle.
+func (r *Recorder) deferTrigger(t trigger.Trigger) {
+	if t.Manual || t.Type == r.curTrigType {
+		return
+	}
+	if c := Category(t.Type); c != "state" && c != "manual" && c == Category(r.curTrigType) {
+		return
+	}
+	if r.deferredRules == nil {
+		r.deferredRules = map[string]bool{}
+	}
+	r.deferredRules[t.Type] = true
+}
+
+func (r *Recorder) rearmDeferred() {
+	for name := range r.deferredRules {
+		r.trg.Rearm(name)
+		if r.det != nil {
+			r.det.Rearm(name)
+		}
+		r.log.Info("trigger rule re-armed after cooldown", "rule", name)
+	}
+	r.deferredRules = nil
 }
 
 func (r *Recorder) governor(s sampler.Sample) {
@@ -609,17 +645,21 @@ func (r *Recorder) handleTriggerLocked(t trigger.Trigger) ManualResult {
 	}
 	switch r.state {
 	case Normal:
+		r.curTrigType = t.Type
 		r.startIncident(t)
 		res.Accepted, res.IncidentID = true, r.inc.id
 	case Capturing, Triggered:
+		r.deferTrigger(t)
 		r.inc.related = append(r.inc.related, t)
 		res.IncidentID = r.inc.id
 		res.Reason = "incident already capturing on this node; recorded as related signal"
 	case Persisting:
+		r.deferTrigger(t)
 		r.inc.late = append(r.inc.late, t)
 		res.IncidentID = r.inc.id
 		res.Reason = "incident is being persisted; recorded as late related signal"
 	case Cooldown:
+		r.deferTrigger(t)
 		r.appendLate(r.lastDir, t)
 		res.Reason = "node is in cooldown; recorded as late related signal of the previous incident"
 	}
@@ -649,6 +689,19 @@ func (r *Recorder) startIncident(t trigger.Trigger) {
 	}
 	r.inc = inc
 	r.incidentsTotal.Add(1)
+	// The governor level reached in Normal mode was earned against the normal
+	// budget, and the fault itself usually drove it up (a CPU incident floods
+	// sched events before the trigger's consecutive windows complete). Keeping
+	// it would capture the incident more coarsely than Normal mode. Start the
+	// capture from level 0; the governor steps up again against the incident
+	// budget if the kernel ring buffer actually loses events.
+	if r.govLevel > 0 {
+		cp := event.Observe()
+		r.adaptations = append(r.adaptations, Adaptation{TsMonoNs: cp.MonoNs, TsWall: cp.Wall.UTC().Format(time.RFC3339Nano), Level: 0,
+			Reason: fmt.Sprintf("incident capture started; governor reset from level %d", r.govLevel)})
+		r.log.Info("governor", "level", 0, "reason", "incident capture started", "from", r.govLevel)
+		r.govLevel, r.lowTicks = 0, 0
+	}
 	r.setState(Capturing)
 	if err := r.applyConfig(); err != nil {
 		r.log.Error("apply incident config", "err", err)
