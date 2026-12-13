@@ -81,6 +81,15 @@ func DefaultPolicy() Policy {
 		// throttling that is normal for a workload is absorbed by the baseline
 		// (factor 2 + 10 points); a sudden majority of throttled periods fires
 		st(Rule{Name: "state_cpu_throttling", Signal: "state:cgroup.max_throttled_pct", Threshold: 50, Unit: "% of periods", Consecutive: 3}),
+		// after experiment N (fsync_storm undetected: PSI io 15.9%, queue 1.95,
+		// device busy 94.7%). Bounded signal: on a host whose normal busy time
+		// is above ~40% the baseline puts the threshold over 100% and the rule
+		// stays silent (insensitive rather than noisy).
+		st(Rule{Name: "state_disk_busy", Signal: "state:disk.busiest_util_pct", Threshold: 90, Unit: "% busy", Consecutive: 3}),
+		// after experiment N (memory_leak undetected: no rule watched RSS).
+		// 256 MB in at most two minutes, still growing: above the indicator's
+		// 128 MB floor so a cache warm-up or one large request does not fire.
+		st(Rule{Name: "state_rss_growth", Signal: "state:process.max_rss_growth_mb:rising", Threshold: 256, Unit: "MB", Consecutive: 3}),
 		st(Rule{Name: "state_blocked_threads", Signal: "state:process.d_state_threads:rising", Threshold: 8, Unit: "threads", Consecutive: 3}),
 	}}
 }

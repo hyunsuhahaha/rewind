@@ -2,6 +2,7 @@ package snapshot
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net/netip"
@@ -13,7 +14,7 @@ import (
 )
 
 const (
-	taskRecSize = 112
+	taskRecSize = 120
 	tcpRecSize  = 80
 )
 
@@ -24,12 +25,19 @@ type Iter struct {
 	tcpLink  *link.Iter
 	buf      []byte
 	pageSize uint64
+	// per-netns walk (netns.go): namespaces seen in the last process table
+	self    uint32
+	nsRefs  []NetNSRef
+	noSetns bool // setns refused once (no CAP_SYS_ADMIN): use procfs for other netns
+	// HostNetNSOnly: skip the other namespaces (comparison runs)
+	HostNetNSOnly bool
+	NSCost  NetNSCost
 }
 
 // LoadIter loads and attaches both iterators. Requires kernel BTF and
 // CAP_BPF + CAP_PERFMON (or root); iter/tcp needs Linux >= 5.9.
 func LoadIter() (*Iter, error) {
-	it := &Iter{buf: make([]byte, 0, 1<<20), pageSize: uint64(unix.Getpagesize())}
+	it := &Iter{buf: make([]byte, 0, 1<<20), pageSize: uint64(unix.Getpagesize()), self: SelfNetNS()}
 	if err := loadSnapiterObjects(&it.objs, nil); err != nil {
 		return nil, fmt.Errorf("load snapshot iterators: %w", err)
 	}
@@ -134,11 +142,13 @@ func (it *Iter) Processes() ([]Process, Cost, error) {
 			p.CgroupID = le.Uint64(r[48:])
 			p.Comm = cstr(r[72:88])
 			p.FDNext, p.FDTable = le.Uint32(r[96:]), le.Uint32(r[100:])
+			p.NetNS = le.Uint32(r[112:])
 			if lim := le.Uint64(r[104:]); lim < 1<<31 {
 				p.NoFile = uint32(lim)
 			}
 		}
 	}
+	it.nsRefs = NetNamespaces(procs)
 	// parent in the agent's pid namespace (0 if the parent is outside it)
 	for i := range procs {
 		if j, ok := idx[procs[i].HostPPID]; ok {
@@ -151,7 +161,8 @@ func (it *Iter) Processes() ([]Process, Cost, error) {
 	return procs, c, nil
 }
 
-// Sockets walks every TCP socket (v4 and v6, including TIME_WAIT and request socks).
+// Sockets walks every TCP socket (v4 and v6, including TIME_WAIT and request
+// socks) in the agent's netns and in every other netns that has a process.
 func (it *Iter) Sockets() ([]Socket, Cost, error) {
 	c := Cost{Method: "bpf_iter", StartNs: MonoNow()}
 	t0 := time.Now()
@@ -159,7 +170,68 @@ func (it *Iter) Sockets() ([]Socket, Cost, error) {
 	if err != nil {
 		return nil, c, err
 	}
-	out := make([]Socket, 0, len(b)/tcpRecSize)
+	out := it.parseTCP(b, 0, nil) // 0 = the agent's own netns (as the procfs/sock_diag fallback)
+	c.Bytes = len(b)
+	nc := NetNSCost{Namespaces: 1}
+	for _, r := range it.nsRefs {
+		if it.HostNetNSOnly {
+			break
+		}
+		if r.Inode == it.self {
+			continue
+		}
+		nc.Namespaces++
+		path, _, ok := procPath(r)
+		if !ok {
+			nc.Skipped++
+			continue
+		}
+		if !it.noSetns {
+			var nb []byte
+			var ns int
+			err := inNetNS(path, func() error {
+				var e error
+				nb, ns, e = it.read(it.tcpLink)
+				return e
+			})
+			if err == nil {
+				out = it.parseTCP(nb, r.Inode, out)
+				c.Bytes += len(nb)
+				sys += ns + 4 // open x2, setns x2
+				nc.Setns++
+				continue
+			}
+			nc.LastError = err.Error()
+			// EPERM: setns without CAP_SYS_ADMIN; EACCES: opening ns/net
+			// without ptrace access. Neither changes for the next netns.
+			if errors.Is(err, unix.EPERM) || errors.Is(err, unix.EACCES) {
+				it.noSetns = true
+			}
+		}
+		ps, pc, err := (&Procfs{Root: path}).Sockets()
+		if err != nil {
+			nc.LastError = err.Error()
+			continue
+		}
+		for i := range ps {
+			ps[i].NetNS = r.Inode
+		}
+		out = append(out, ps...)
+		c.Bytes += pc.Bytes
+		sys += pc.Syscalls
+		nc.Procfs++
+	}
+	it.NSCost = nc
+	c.EndNs = MonoNow()
+	c.Wall = time.Since(t0)
+	c.Records, c.Syscalls = len(out), sys
+	return out, c, nil
+}
+
+func (it *Iter) parseTCP(b []byte, netns uint32, out []Socket) []Socket {
+	if out == nil {
+		out = make([]Socket, 0, len(b)/tcpRecSize)
+	}
 	for off := 0; off+tcpRecSize <= len(b); off += tcpRecSize {
 		r := b[off : off+tcpRecSize]
 		s := Socket{
@@ -175,12 +247,10 @@ func (it *Iter) Sockets() ([]Socket, Cost, error) {
 			s.Src = netip.AddrFrom16([16]byte(r[8:24])).Unmap()
 			s.Dst = netip.AddrFrom16([16]byte(r[24:40])).Unmap()
 		}
+		s.NetNS = netns
 		out = append(out, s)
 	}
-	c.EndNs = MonoNow()
-	c.Wall = time.Since(t0)
-	c.Records, c.Bytes, c.Syscalls = len(out), len(b), sys
-	return out, c, nil
+	return out
 }
 
 // ProgramStats exposes the iterator programs for bpf_stats accounting.

@@ -1,0 +1,9 @@
+time=2026-12-13T05:08:37.756+09:00 level=INFO msg="rewind agent running" listen=127.0.0.1:9498 bundles=/var/lib/rewind-m policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-13T05:09:12.814+09:00 level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-13T05:09:12.814+09:00 level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-13T05:09:12.814+09:00 level=INFO msg="incident started" id=2ffb69a2-90d5-4dab-8b09-a51c35844f96 trigger=cpu_psi pre_events=3207 pre_seconds=35.128526723 category=cpu
+time=2026-12-13T05:09:12.814+09:00 level=INFO msg=trigger type=cpu_psi observed=66.78 threshold=60 accepted=true reason=""
+time=2026-12-13T05:09:14.819+09:00 level=INFO msg=trigger type=state_cpu_throttling observed=100 threshold=50 accepted=false reason="incident already capturing on this node; recorded as related signal"
+time=2026-12-13T05:09:18.888+09:00 level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-13T05:09:19.013+09:00 level=INFO msg="incident persisted" id=2ffb69a2-90d5-4dab-8b09-a51c35844f96 state=persisted dir=/var/lib/rewind-m/incident-2ffb69a2-90d5-4dab-8b09-a51c35844f96 bytes=619805 seconds=0.124069655 err=<nil>
+time=2026-12-13T05:09:19.014+09:00 level=INFO msg=state from=PERSISTING to=COOLDOWN

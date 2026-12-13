@@ -18,12 +18,31 @@ agent:
 storage:
   hostPath: /var/lib/rewind/bundles
 
+# The agent must outlive the incidents it records:
+# - no CPU limit: under a CPU-saturation incident a limit throttles the agent
+#   (CFS) exactly while it switches to 1 s keyframes and writes the bundle
+# - memory request = limit: usage never exceeds the request, so kubelet
+#   memory-pressure eviction ranks it last among Burstable pods
+# - system-node-critical: evicted after workloads, preempts them on scheduling.
+#   Kubernetes admits system-* priority classes only in kube-system unless a
+#   ResourceQuota allows them elsewhere: install there, or set your own class
 resources:
-  requests: { cpu: 50m, memory: 128Mi }
-  limits: { cpu: 500m, memory: 256Mi }   # rolling buffers are 64 MiB fixed; BPF maps are kernel memory
+  requests: { cpu: 50m, memory: 256Mi }
+  limits: { memory: 256Mi }   # rolling buffers are 64 MiB fixed; BPF maps are kernel memory
+priorityClassName: system-node-critical
+
+# Sockets and /proc/net counters are per network namespace. The agent walks
+# every netns that has a process (pods included) either way; with
+# hostNetwork the host's own netns is its own and read with the BPF tcp
+# iterator (listener backlog sizes, TIME_WAIT), otherwise through
+# /proc/1/net like a pod's. Cost: the HTTP API then listens on the node's
+# address; restrict it with agent.listen.
+hostNetwork: true
 
 service:
   port: 9090
+  # bind address of the HTTP API (with hostNetwork: an address of the node)
+  listen: 0.0.0.0
 
 tolerations:
   - operator: Exists

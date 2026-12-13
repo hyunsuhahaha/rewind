@@ -87,6 +87,7 @@ func agent(args []string, log *slog.Logger) int {
 	printPolicy := fs.Bool("print-policy", false, "print the effective policy and exit")
 	kfOn := fs.Bool("keyframes", true, "record state keyframes (process + TCP socket tables)")
 	kfMethod := fs.String("keyframe-method", "auto", "keyframe collection: auto|iter|procfs")
+	kfHostNS := fs.Bool("keyframe-host-netns-only", false, "read sockets and /proc/net counters of the agent's network namespace only (the behaviour before per-netns collection; for comparison)")
 	kfEvery := fs.Int("keyframe-every", 2, "keyframe every N seconds in normal mode (0 = only at triggers)")
 	kfEveryCap := fs.Int("keyframe-every-capture", 1, "keyframe every N seconds while capturing")
 	kfMB := fs.Int("keyframe-mb", 32, "memory budget for keyframes (MiB)")
@@ -120,7 +121,7 @@ func agent(args []string, log *slog.Logger) int {
 	}
 	rec, err := capture.New(capture.Config{AgentVersion: version, Policy: pol, Rolling: rc, Limits: lim,
 		RingBufBytes: uint32(*ringMB) << 20, SchedBackend: *schedBackend, ContinuousDump: *dump, DisableTriggers: *noAuto,
-		Keyframes: capture.KeyframeConfig{Enabled: *kfOn && *dump == "", Method: *kfMethod, EveryNormal: *kfEvery, EveryCapture: *kfEveryCap,
+		Keyframes: capture.KeyframeConfig{Enabled: *kfOn && *dump == "", Method: *kfMethod, HostNetNSOnly: *kfHostNS, EveryNormal: *kfEvery, EveryCapture: *kfEveryCap,
 			MaxBytes: *kfMB << 20, Delta: *kfDelta, MemDelta: *kfMemDelta}}, log)
 	if err != nil {
 		log.Error("start recorder", "err", err)

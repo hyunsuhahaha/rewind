@@ -1,0 +1,6 @@
+{"pods": 0, "mode": "setns", "keyframe_wall_us_median": 2209.0, "keyframe_wall_us_max": 7805, "sockets_median": 39.5, "netns": {"namespaces": 1, "setns": 0, "procfs": 0, "skipped": 0}, "agent_cpu_cores": 0.0083}
+{"pods": 0, "mode": "chart-caps", "keyframe_wall_us_median": 2142.5, "keyframe_wall_us_max": 9593, "sockets_median": 37.0, "netns": {"namespaces": 1, "setns": 0, "procfs": 0, "skipped": 0}, "agent_cpu_cores": 0.0085}
+{"pods": 0, "mode": "host-only", "keyframe_wall_us_median": 2145.0, "keyframe_wall_us_max": 8136, "sockets_median": 37.0, "netns": {"namespaces": 1, "setns": 0, "procfs": 0, "skipped": 0}, "agent_cpu_cores": 0.0087}
+{"pods": 30, "mode": "setns", "keyframe_wall_us_median": 23193.0, "keyframe_wall_us_max": 31763, "sockets_median": 546.0, "netns": {"namespaces": 31, "setns": 30, "procfs": 0, "skipped": 0}, "agent_cpu_cores": 0.025}
+{"pods": 30, "mode": "chart-caps", "keyframe_wall_us_median": 68525.0, "keyframe_wall_us_max": 78234, "sockets_median": 547.0, "netns": {"namespaces": 31, "setns": 0, "procfs": 30, "skipped": 0}, "agent_cpu_cores": 0.0497}
+{"pods": 30, "mode": "host-only", "keyframe_wall_us_median": 2604.5, "keyframe_wall_us_max": 9474, "sockets_median": 37.0, "netns": {"namespaces": 1, "setns": 0, "procfs": 0, "skipped": 0}, "agent_cpu_cores": 0.0087}

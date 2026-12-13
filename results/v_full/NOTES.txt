@@ -1,0 +1,2 @@
+- WSL VM restarted at about 05:23 during rep 2 of zombie_leak; the remaining rep-2 runs (zombie_leak .. port_exhaustion) were run afterwards with KEEP=1 REP_START=2
+- After the VM restart the combined "+cpu +memory +pids +io" write to cgroup.subtree_control was rejected (EINVAL), so zombie_leak/stuck_io/disk_throttled rep 2 ran without controllers; those rows moved to results.invalid-harness.jsonl and were rerun after the driver enabled controllers one by one and verified them.

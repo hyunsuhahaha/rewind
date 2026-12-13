@@ -31,6 +31,8 @@ type snapiterTaskRec struct {
 	NextFd    uint32
 	MaxFds    uint32
 	NofileCur uint64
+	NetNs     uint32
+	Pad       uint32
 }
 
 type snapiterTcpRec struct {

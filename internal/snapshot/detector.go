@@ -3,6 +3,8 @@ package snapshot
 import (
 	"math"
 	"sort"
+	"sync/atomic"
+	"time"
 )
 
 // Detector evaluates state rules on each periodic keyframe, so faults that
@@ -38,6 +40,12 @@ type StateFire struct {
 type detPoint struct {
 	ts   uint64
 	vals map[string]float64
+	rss  map[procKey]uint64 // per-process RSS, for growth over the window
+}
+
+type procKey struct {
+	pid   uint32
+	start uint64
 }
 
 type Detector struct {
@@ -46,14 +54,36 @@ type Detector struct {
 	streak map[string]int
 	armed  map[string]bool
 	series map[string][]float64 // values over the current streak (for Rising)
+	// RSS when a process was first seen: the growth base for processes that
+	// started inside the window (a leak that starts with its process; found
+	// after the validation run, where memory_leak was never triggered)
+	firstRSS map[procKey]uint64
 	// BaselineGap: newest points excluded from the baseline (the fault itself);
 	// Window: history kept; MinBaseline: points needed before any rule can fire.
 	BaselineGap, Window uint64
 	MinBaseline         int
+	// cost accounting (read by the status API from another goroutine)
+	evals, totalNs, maxNs atomic.Uint64
+}
+
+// DetectorStats: CPU-bound cost of evaluating the state rules, per keyframe.
+type DetectorStats struct {
+	Evaluations uint64  `json:"evaluations"`
+	MeanUs      float64 `json:"mean_us"`
+	MaxUs       float64 `json:"max_us"`
+}
+
+func (d *Detector) Stats() DetectorStats {
+	n := d.evals.Load()
+	s := DetectorStats{Evaluations: n, MaxUs: float64(d.maxNs.Load()) / 1e3}
+	if n > 0 {
+		s.MeanUs = math.Round(float64(d.totalNs.Load())/float64(n)/10) / 100
+	}
+	return s
 }
 
 func NewDetector() *Detector {
-	return &Detector{streak: map[string]int{}, armed: map[string]bool{}, series: map[string][]float64{},
+	return &Detector{streak: map[string]int{}, armed: map[string]bool{}, series: map[string][]float64{}, firstRSS: map[procKey]uint64{},
 		BaselineGap: 15e9, Window: 120e9, MinBaseline: 5}
 }
 
@@ -65,6 +95,14 @@ func (d *Detector) Observe(k *Keyframe, rules []StateRule) []StateFire {
 	if k == nil {
 		return nil
 	}
+	t0 := time.Now()
+	defer func() {
+		ns := uint64(time.Since(t0))
+		d.evals.Add(1)
+		d.totalNs.Add(ns)
+		for m := d.maxNs.Load(); ns > m && !d.maxNs.CompareAndSwap(m, ns); m = d.maxNs.Load() {
+		}
+	}()
 	vals := gauges(k, nil)
 	var top tops
 	if d.prev != nil && k.Ts() > d.prev.Ts() {
@@ -74,6 +112,40 @@ func (d *Detector) Observe(k *Keyframe, rules []StateRule) []StateFire {
 	}
 	n, _ := kmsgCauseCount(k)
 	vals[iKmsgErr] = n
+	rss := make(map[procKey]uint64, len(k.Processes))
+	for _, p := range k.Processes {
+		rss[procKey{p.PID, p.StartNs}] = p.RSSBytes
+	}
+	// RSS growth of one process since the oldest point in the window
+	// (same definition as Compare's max_rss_growth_mb)
+	growTop := ""
+	for key := range d.firstRSS {
+		if _, live := rss[key]; !live {
+			delete(d.firstRSS, key)
+		}
+	}
+	for key, v := range rss {
+		if _, seen := d.firstRSS[key]; !seen {
+			d.firstRSS[key] = v
+		}
+	}
+	if len(d.hist) > 0 && len(k.Processes) > 0 {
+		old := d.hist[0].rss
+		var g float64
+		for _, p := range k.Processes {
+			key := procKey{p.PID, p.StartNs}
+			r0, ok := old[key]
+			if !ok {
+				r0, ok = d.firstRSS[key]
+			}
+			if ok && p.RSSBytes > r0 {
+				if v := float64(p.RSSBytes-r0) / (1 << 20); v > g {
+					g, growTop = v, p.Comm
+				}
+			}
+		}
+		vals[iRSSGrowth] = g
+	}
 	d.prev = k
 	now := k.Ts()
 	// baseline from cached points older than the gap
@@ -90,7 +162,7 @@ func (d *Detector) Observe(k *Keyframe, rules []StateRule) []StateFire {
 	if sb, ok := vals["_slab"]; ok && len(base["_slab"]) > 0 {
 		vals[iSlabMem] = sb - median(base["_slab"])
 	}
-	d.hist = append(d.hist, detPoint{now, vals})
+	d.hist = append(d.hist, detPoint{now, vals, rss})
 	for len(d.hist) > 0 && d.hist[0].ts+d.Window < now {
 		d.hist = d.hist[1:]
 	}
@@ -141,6 +213,9 @@ func (d *Detector) Observe(k *Keyframe, rules []StateRule) []StateFire {
 		if top == nil {
 			top = tops{}
 			gauges(k, top) // attribution only for the keyframe that fired
+			if growTop != "" {
+				top[iRSSGrowth] = []Contrib{{Name: growTop, Value: round3(vals[iRSSGrowth])}}
+			}
 		}
 		out = append(out, StateFire{Rule: r.Name, Indicator: r.Indicator, Value: round3(v), Threshold: round3(thr),
 			Baseline: round3(b), Unit: sp.unit, Streak: d.streak[r.Name], TsMonoNs: now, Top: top[r.Indicator]})

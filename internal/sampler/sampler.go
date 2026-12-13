@@ -93,6 +93,7 @@ type Sampler struct {
 	prevDisk   map[string]sysinfo.DiskStat
 	prevPSI    [3]sysinfo.PSI
 	prevTCP    sysinfo.TCPCounters
+	prevNSTCP  map[uint32]sysinfo.TCPCounters
 	prevProcs  []sysinfo.ProcCPU
 	prevProcAt uint64
 	curProcs   []sysinfo.ProcCPU
@@ -106,6 +107,9 @@ type Sampler struct {
 	// a /proc walk. The recorder replaces it with the latest state keyframe
 	// so processes are read once per tick, by the cheaper method.
 	ProcSource func(buf []sysinfo.ProcCPU) []sysinfo.ProcCPU
+	// NetNSProcs: netns inode -> /proc/<pid> of a process in it, for every
+	// network namespace other than the agent's (nil: own netns only)
+	NetNSProcs func() map[uint32]string
 }
 
 func New(k KernelReader, ncpu, keep int, clock *event.ClockMap) *Sampler {
@@ -179,6 +183,18 @@ func (s *Sampler) Tick(mode string, scanProcs bool) (Sample, bool) {
 		psi[i], _ = sysinfo.ReadPSI(r)
 	}
 	tcp, _ := sysinfo.ReadTCPCounters()
+	// other network namespaces (pods): /proc/net/snmp shows only the
+	// agent's own, so the retransmit ratio was blind to pod traffic
+	var nsTCP map[uint32]sysinfo.TCPCounters
+	if s.NetNSProcs != nil {
+		procs := s.NetNSProcs()
+		nsTCP = make(map[uint32]sysinfo.TCPCounters, len(procs))
+		for ino, p := range procs {
+			if c, err := sysinfo.ReadTCPCountersAt(p); err == nil {
+				nsTCP[ino] = c
+			}
+		}
+	}
 	disks, _ := sysinfo.ReadDiskStats()
 	if scanProcs {
 		s.curProcs = s.ProcSource(s.curProcs)
@@ -186,6 +202,7 @@ func (s *Sampler) Tick(mode string, scanProcs bool) (Sample, bool) {
 
 	defer func() {
 		s.prevMono, s.prevStats, s.prevHists, s.prevCPU, s.prevPSI, s.prevTCP = now, st, hs, cpu, psi, tcp
+		s.prevNSTCP = nsTCP
 		s.prevDisk = make(map[string]sysinfo.DiskStat, len(disks))
 		for _, d := range disks {
 			s.prevDisk[d.Name] = d
@@ -249,6 +266,12 @@ func (s *Sampler) Tick(mode string, scanProcs bool) (Sample, bool) {
 	smp.TCPStateEvents = st.Get(kbpf.SrcTCPState, kbpf.StSeen) - s.prevStats.Get(kbpf.SrcTCPState, kbpf.StSeen)
 	smp.TCPOutSegs = tcp.OutSegs - s.prevTCP.OutSegs
 	smp.TCPRetransSegs = tcp.RetransSegs - s.prevTCP.RetransSegs
+	for ino, c := range nsTCP { // per-netns deltas: a pod that comes or goes adds nothing
+		if p, ok := s.prevNSTCP[ino]; ok && c.OutSegs >= p.OutSegs && c.RetransSegs >= p.RetransSegs {
+			smp.TCPOutSegs += c.OutSegs - p.OutSegs
+			smp.TCPRetransSegs += c.RetransSegs - p.RetransSegs
+		}
+	}
 	if smp.TCPOutSegs > 0 {
 		smp.RetransRatio = math.Round(float64(smp.TCPRetransSegs)/float64(smp.TCPOutSegs)*1e4) / 1e4
 	}

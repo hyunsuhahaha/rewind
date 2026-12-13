@@ -67,6 +67,9 @@ type Config struct {
 type KeyframeConfig struct {
 	Enabled bool
 	Method  string // auto | iter | procfs
+	// HostNetNSOnly: sockets and /proc/net counters of the agent's netns
+	// only, as before per-netns collection (kept for comparison runs)
+	HostNetNSOnly bool
 	// Every Nth sampler tick (1 s) in Normal mode, and while capturing.
 	EveryNormal, EveryCapture int
 	MaxBytes                  int
@@ -165,6 +168,11 @@ type Recorder struct {
 
 	kfStore    *snapshot.Store
 	det        *snapshot.Detector // state rules on periodic keyframes
+	kfNS       atomic.Pointer[[]snapshot.NetNSRef] // namespaces of the last process table
+	kfNSCost   atomic.Pointer[snapshot.NetNSCost]
+	// last two keyframes, for the console's node view (nodeview.go)
+	viewMu             sync.Mutex
+	viewPrev, viewCur  *snapshot.Keyframe
 	kfCol      snapshot.Collector
 	kfIter     *snapshot.Iter
 	kfMethod   string
@@ -244,6 +252,25 @@ func (r *Recorder) initKeyframes() {
 		it, err := snapshot.LoadIter()
 		if err == nil {
 			r.kfIter, r.kfCol, r.kfMethod = it, it, "bpf_iter"
+			it.HostNetNSOnly = kc.HostNetNSOnly
+			if !kc.HostNetNSOnly {
+				r.smp.NetNSProcs = func() map[uint32]string {
+					if p := r.kfNS.Load(); p != nil {
+						return snapshot.ResolveNetNS(*p)
+					}
+					return nil
+				}
+			}
+			// /proc/net counters of every pod netns, not only the agent's
+			snapshot.SetNetNSSource(func() []snapshot.NetNSRef {
+				if kc.HostNetNSOnly {
+					return nil
+				}
+				if p := r.kfNS.Load(); p != nil {
+					return *p
+				}
+				return nil
+			})
 		} else if kc.Method == "iter" {
 			r.log.Error("state keyframes disabled: BPF iterators unavailable", "err", err)
 			return
@@ -275,8 +302,15 @@ func (r *Recorder) takeKeyframe(reason string) *snapshot.Keyframe {
 	r.kfMu.Lock()
 	t0 := time.Now()
 	k := snapshot.Take(r.kfCol, r.kfMethod, reason)
+	if r.kfIter != nil {
+		ns := r.kfIter.NetNamespaces()
+		r.kfNS.Store(&ns)
+		nc := r.kfIter.NSCost
+		r.kfNSCost.Store(&nc)
+	}
 	r.collectComponents(k)
 	r.kfStore.Add(k)
+	r.noteViewKeyframe(k)
 	r.kfMu.Unlock()
 	r.kfTaken.Add(1)
 	r.kfLastCost.Store(keyframeCost{WallUs: float64(time.Since(t0).Microseconds()), SkewUs: float64(k.SkewNs()) / 1e3,
@@ -865,6 +899,10 @@ type KeyframeStatus struct {
 	Taken  uint64              `json:"taken"`
 	Store  snapshot.StoreStats `json:"store"`
 	Last   any                 `json:"last,omitempty"`
+	// state-rule evaluation on each periodic keyframe (snapshot.Detector)
+	Detector *snapshot.DetectorStats `json:"state_rules,omitempty"`
+	// network namespaces walked for sockets in the last keyframe
+	NetNS *snapshot.NetNSCost `json:"netns,omitempty"`
 }
 
 func (r *Recorder) Status() Status {
@@ -886,6 +924,11 @@ func (r *Recorder) Status() Status {
 	}
 	if r.kfStore != nil {
 		s.Keyframes = &KeyframeStatus{Method: r.kfMethod, Note: r.kfNote, Taken: r.kfTaken.Load(), Store: r.kfStore.Stats(now), Last: r.kfLastCost.Load()}
+		if r.det != nil {
+			ds := r.det.Stats()
+			s.Keyframes.Detector = &ds
+		}
+		s.Keyframes.NetNS = r.kfNSCost.Load()
 	}
 	if ls, ok := r.smp.Last(); ok {
 		s.LastSample = &ls

@@ -30,6 +30,7 @@ type Process struct {
 	RSSBytes       uint64 `json:"rss_bytes"`
 	StartNs        uint64 `json:"start_ns"` // boot-based start time; (pid,start) identifies a process
 	CgroupID       uint64 `json:"cgroup_id,omitempty"`
+	NetNS          uint32 `json:"netns,omitempty"` // network namespace inode
 	CtxSwVol       uint64 `json:"ctxsw_voluntary,omitempty"`
 	CtxSwInvol     uint64 `json:"ctxsw_involuntary,omitempty"`
 	// File descriptors (iterator only): lowest possibly-free fd, allocated
@@ -48,6 +49,7 @@ type Socket struct {
 	SPort   uint16     `json:"sport"`
 	Dst     netip.Addr `json:"dst"`
 	DPort   uint16     `json:"dport"`
+	NetNS   uint32     `json:"netns,omitempty"` // network namespace inode; 0 = the agent's own
 	SendQ   uint32     `json:"send_q"`
 	RecvQ   uint32     `json:"recv_q"`
 	SRTTUs  uint32     `json:"srtt_us,omitempty"`

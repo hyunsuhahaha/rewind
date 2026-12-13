@@ -1,0 +1,8 @@
+time=2026-12-13T12:29:18.712+09:00 level=INFO msg="rewind agent running" listen=127.0.0.1:9498 bundles=/var/lib/rewind-m policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-13T12:30:01.426+09:00 level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-13T12:30:01.426+09:00 level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-13T12:30:01.426+09:00 level=INFO msg="incident started" id=2cb6ceb5-4e4e-45ad-b2b3-991b2376124e trigger=manual pre_events=3698 pre_seconds=42.480563896 category=manual
+time=2026-12-13T12:30:01.426+09:00 level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-13T12:30:07.998+09:00 level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-13T12:30:08.150+09:00 level=INFO msg="incident persisted" id=2cb6ceb5-4e4e-45ad-b2b3-991b2376124e state=persisted dir=/var/lib/rewind-m/incident-2cb6ceb5-4e4e-45ad-b2b3-991b2376124e bytes=634779 seconds=0.150981236 err=<nil>
+time=2026-12-13T12:30:08.150+09:00 level=INFO msg=state from=PERSISTING to=COOLDOWN

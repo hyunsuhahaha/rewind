@@ -47,3 +47,39 @@ func TestDetectorIgnoresAStableHighLevel(t *testing.T) {
 		}
 	}
 }
+
+func TestKmsgNamesDevAsWholeWord(t *testing.T) {
+	for _, c := range []struct {
+		line, dev string
+		want      bool
+	}{
+		{"Buffer I/O error on dev dm-0, logical block 0", "dm-0", true},
+		{"EXT4-fs (dm-0): I/O error while writing superblock", "dm-0", true},
+		{"I/O error, dev dm-10, sector 8", "dm-1", false},
+		{"I/O error, dev sda1, sector 8", "sda", false},
+	} {
+		if got := kmsgNamesDev(c.line, c.dev); got != c.want {
+			t.Errorf("%q / %s: got %v", c.line, c.dev, got)
+		}
+	}
+}
+
+func TestDetectorFiresOnALeakInAProcessThatStartedInTheWindow(t *testing.T) {
+	d := NewDetector()
+	rules := []StateRule{{Name: "rss", Indicator: iRSSGrowth, Min: 256, Consecutive: 3, Rising: true}}
+	idle := Process{PID: 1, StartNs: 1, RSSBytes: 50 << 20}
+	ts := uint64(0)
+	var fired []StateFire
+	for i := 0; i < 15; i++ {
+		ts += 2e9
+		fired = append(fired, d.Observe(&Keyframe{ProcEnd: ts, Processes: []Process{idle}}, rules)...)
+	}
+	for i := 1; i <= 6; i++ { // a new process growing 120 MB per keyframe
+		ts += 2e9
+		leak := Process{PID: 2, StartNs: 99, Comm: "memleak", RSSBytes: uint64(i) * 120 << 20}
+		fired = append(fired, d.Observe(&Keyframe{ProcEnd: ts, Processes: []Process{idle, leak}}, rules)...)
+	}
+	if len(fired) != 1 || fired[0].Top[0].Name != "memleak" {
+		t.Fatalf("want one fire naming memleak, got %+v", fired)
+	}
+}

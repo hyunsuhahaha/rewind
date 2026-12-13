@@ -150,6 +150,9 @@ hook별 최악 조건(none → normal, 5회 중앙값):
 ## 검증하지 못한 것 / 다음 단계
 
 - **Kubernetes/Helm**: `deploy/helm/rewind`는 **초안**이다. privileged 대신 `CAP_BPF`/`CAP_PERFMON`/`CAP_SYS_RESOURCE`, readOnlyRootFilesystem, hostPID를 쓴다. 클러스터에 배포해 검증하지 않았다. 사용자의 기존 클러스터를 건드리지 않기 위해서다.
+  - 리뷰 반영: `system-node-critical`, CPU limit 제거(장애 중 에이전트 스로틀링 방지), 메모리 requests = limits, `hostNetwork`(host netns를 BPF iterator로). `helm template` 렌더링은 helm 미설치로 미검증
+  - 파드 netns: 차트 권한으로 `/proc/<pid>/net/*` 경로 동작을 `setpriv`로 실측 ([실험 P](investigation.md))
+  - 미구현: 번들의 노드 외부 업로드. 노드 소실(디스크 풀, 커널 패닉, 오토스케일러 회수) 시 번들도 소실
 - **Terraform / Argo CD / Alertmanager**: 미착수다. 유료 클라우드 리소스는 만들지 않았다.
 - **베어메탈과 다른 커널 버전**: WSL2 6.6에서만 검증했다. CO-RE fallback(`__state`/`state`)은 코드에만 있고, 구형 커널에서 실행해 보지 않았다.
 - **판정 강도 보정**: A·B가 `weak`에 머문 원인은 이 호스트의 baseline 소음이다. 규칙 가중치를 조정하려면 별도 호스트에서 독립 실험을 해야 한다. 같은 데이터로 조정하면 과적합이다.

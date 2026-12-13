@@ -43,7 +43,13 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir -p "$SCR" "$CG"
-echo "+cpu +memory +pids +io" > "$CG/cgroup.subtree_control"
+# one controller per write: a combined write is rejected as a whole
+# (EINVAL) on a freshly booted WSL kernel, which silently left scenarios
+# without pids.max / io.max after a VM restart
+for c in cpu memory pids io; do echo "+$c" > "$CG/cgroup.subtree_control" 2>/dev/null; done
+for c in cpu memory pids io; do
+  grep -qw "$c" "$CG/cgroup.subtree_control" || { echo "cgroup controller $c not enabled under $CG: aborting" >&2; exit 1; }
+done
 . experiments/lib/scenarios.sh
 
 bundles() { ls -d "$BDIR"/incident-* 2>/dev/null | grep -v '\.partial'; }
@@ -55,7 +61,10 @@ run() { # scenario rep
   CUR=$s
   log "== $s rep $rep"
   rm -rf "$BDIR"
-  ./bin/rewind agent --bundle-dir "$BDIR" --listen 127.0.0.1:$PORT --capture 6s --cooldown 2s >"$OUT/agent-$s.log" 2>&1 &
+  # AGENT_ARGS: extra agent flags for comparison runs (e.g. --keyframe-host-netns-only)
+  # AGENT_PREFIX: run the agent through a wrapper, e.g. setpriv with only
+  # the Helm chart's capabilities (it execs, so $! stays the agent)
+  ${AGENT_PREFIX:-} ./bin/rewind agent --bundle-dir "$BDIR" --listen 127.0.0.1:$PORT --capture 6s --cooldown 2s ${AGENT_ARGS:-} >"$OUT/agent-$s.log" 2>&1 &
   AGENT=$!
   for _ in $(seq 60); do curl -sf 127.0.0.1:$PORT/api/status >/dev/null && break; sleep 0.5; done
   if [ "$s" = tcp_loss ]; then fault_tcp_loss; tc qdisc change dev rwlveth0 root netem loss 0% delay 5ms; fi
@@ -141,7 +150,7 @@ PY
   sleep 3
 }
 log "node: $NCPU cpus, kernel $(uname -r); baseline ${BASE_S}s, detect window ${DETECT_S}s, reps $REPS, shipped defaults"
-for rep in $(seq "$REPS"); do
+for rep in $(seq "${REP_START:-1}" "$REPS"); do
   for s in ${ONLY:-$ALL}; do run "$s" "$rep"; done
 done
 python3 experiments/m_summarize.py "$OUT" | tee "$OUT/summary.txt"

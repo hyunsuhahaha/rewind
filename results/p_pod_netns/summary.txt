@@ -1,0 +1,23 @@
+== per scenario (each rep): detection, then identification
+scenario           detected   trigger           latency  top candidate                      expected               rank verdict
+pod_no_fault       MISSED     manual                  -  cpu_contention (not_supported)     (none)                    - -
+pod_no_fault       MISSED     manual                  -  cpu_contention (not_supported)     (none)                    - -
+pod_close_wait_leak auto       state_close_wait   +5.55s  socket_leak (supported)            socket_leak               1 supported
+pod_close_wait_leak auto       state_close_wait   +5.51s  socket_leak (supported)            socket_leak               1 supported
+pod_listen_overflow auto       state_listen_overflow   +1.46s  tcp_loss (supported)               listen_overflow           2 supported
+pod_listen_overflow auto       state_listen_overflow   +1.54s  tcp_loss (supported)               listen_overflow           2 supported
+pod_tcp_loss       auto       tcp_retransmit     +8.97s  tcp_loss (supported)               tcp_loss                  1 supported
+pod_tcp_loss       auto       tcp_retransmit     +5.94s  tcp_loss (supported)               tcp_loss                  1 supported
+pod_port_exhaustion auto       state_listen_overflow   +1.46s  socket_leak (supported)            port_exhaustion           - not_supported
+pod_port_exhaustion auto       state_listen_overflow   +1.37s  socket_leak (supported)            port_exhaustion           - not_supported
+
+== totals over fault runs
+detected automatically         8/8
+expected cause ranked first    4/8   (of which 'supported': 4)
+runs with another cause also 'supported'  4/8
+detection latency (auto)       median 5.51 s, max 8.97 s
+false triggers during baselines 0 (over 10 baselines of the run)
+pod_no_fault (control): auto triggers 0/2, verdicts ['unknown', 'unknown'], top ['cpu_contention/not_supported', 'cpu_contention/not_supported'], supported causes [[], []]
+culprit named by the expected cause  6/8
+automatic triggers by rule     {'state_close_wait': 2, 'state_listen_overflow': 4, 'tcp_retransmit': 2}
+not detected in at least one rep: -

@@ -1,0 +1,21 @@
+[13:08:49] node: 12 cpus, kernel 6.6.87.2-microsoft-standard-WSL2; baseline 30s, detect window 12s, reps 2, shipped defaults
+[13:08:49] == pod_no_fault rep 1
+   manual manual          +12.26s  top=cpu_contention(not_supported)  expected rank=None None  culprit_named=None  entities=['k3s', 'kworker/0:3', 'testapp', 'kworker/1:1']
+[13:09:44] == pod_close_wait_leak rep 1
+   auto   state_close_wait +5.46s  top=socket_leak(supported)  expected rank=1 supported  culprit_named=True  entities=['local port 8080 in netns of podapp']
+[13:10:32] == pod_listen_overflow rep 1
+   auto   state_listen_overflow +1.48s  top=upstream_unreachable(supported)  expected rank=3 weak  culprit_named=False  entities=['remote 127.0.0.1:8080 in netns of podapp']
+[13:11:16] == pod_tcp_loss rep 1
+   auto   tcp_retransmit  +4.95s  top=tcp_loss(supported)  expected rank=1 supported  culprit_named=True  entities=['10.205.0.1:9501', '10.205.0.2:60904']
+[13:12:04] == pod_port_exhaustion rep 1
+   auto   state_listen_overflow +1.45s  top=socket_leak(supported)  expected rank=None not_supported  culprit_named=False  entities=['local port 8080 in netns of python3']
+[13:12:51] == pod_no_fault rep 2
+   manual manual          +12.23s  top=cpu_contention(not_supported)  expected rank=None None  culprit_named=None  entities=['kworker/6:1', 'dockerd', 'kworker/0:3', 'argocd-applicat']
+[13:13:45] == pod_close_wait_leak rep 2
+   auto   state_close_wait +5.57s  top=socket_leak(supported)  expected rank=1 supported  culprit_named=True  entities=['local port 8080 in netns of podapp']
+[13:14:34] == pod_listen_overflow rep 2
+   auto   state_listen_overflow +1.48s  top=upstream_unreachable(supported)  expected rank=3 weak  culprit_named=False  entities=['remote 127.0.0.1:8080 in netns of podapp']
+[13:15:17] == pod_tcp_loss rep 2
+   auto   tcp_retransmit  +6.98s  top=tcp_loss(supported)  expected rank=1 supported  culprit_named=True  entities=['10.205.0.1:9501', '10.205.0.2:53032']
+[13:16:08] == pod_port_exhaustion rep 2
+   auto   state_listen_overflow +1.47s  top=socket_leak(supported)  expected rank=None not_supported  culprit_named=False  entities=['local port 8080 in netns of python3']

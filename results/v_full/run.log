@@ -1,0 +1,114 @@
+[04:45:53] node: 12 cpus, kernel 6.6.87.2-microsoft-standard-WSL2; baseline 30s, detect window 12s, reps 2, shipped defaults
+[04:45:53] == no_fault rep 1
+   manual manual          +12.28s  top=listen_overflow(not_supported)  expected rank=None None  culprit_named=None  entities=[]
+[04:46:47] == cpu_saturation rep 1
+   auto   cpu_saturation  +4.85s  top=cpu_contention(supported)  expected rank=1 supported  culprit_named=None  entities=['stress-ng-cpu', 'stress-ng-cpu', 'stress-ng-cpu', 'stress-ng-cpu']
+[04:47:35] == cgroup_throttle rep 1
+   auto   cpu_psi         +4.92s  top=cgroup_cpu_throttling(supported)  expected rank=1 supported  culprit_named=None  entities=['/rewind-m/thr']
+[04:48:21] == memory_oom rep 1
+   auto   state_oom_kill  +1.89s  top=memory_oom(supported)  expected rank=1 supported  culprit_named=None  entities=['/rewind-m', 'stress-ng-vm', 'stress-ng-vm', 'stress-ng-vm']
+[04:49:05] == memory_pressure rep 1
+   auto   state_memory_pressure +5.85s  top=memory_pressure(supported)  expected rank=1 supported  culprit_named=None  entities=['/rewind-m/memhigh']
+[04:49:53] == disk_saturation rep 1
+   auto   disk_queue      +3.85s  top=disk_saturation(weak)  expected rank=1 weak  culprit_named=None  entities=['8:96', 'fio', 'fio', 'fio']
+[04:50:42] == tcp_loss rep 1
+   auto   tcp_retransmit  +6.28s  top=tcp_loss(supported)  expected rank=1 supported  culprit_named=None  entities=['10.204.0.2:9500']
+[04:51:30] == close_wait_leak rep 1
+   auto   state_close_wait +5.89s  top=socket_leak(supported)  expected rank=1 supported  culprit_named=None  entities=['local port 41261']
+[04:52:19] == listen_overflow rep 1
+   auto   state_listen_overflow +1.85s  top=listen_overflow(supported)  expected rank=1 supported  culprit_named=None  entities=['listener port 39939 (backlog 8)']
+[04:53:03] == fork_storm rep 1
+   auto   state_pids_limit +3.91s  top=pid_exhaustion(supported)  expected rank=1 supported  culprit_named=None  entities=['/rewind-m/pids', 'sleep']
+[04:53:49] == dentry_bloat rep 1
+   auto   state_slab_growth +5.87s  top=kernel_memory_growth(weak)  expected rank=1 weak  culprit_named=None  entities=[]
+[04:54:38] == fd_leak rep 1
+   auto   state_fd_limit  +9.88s  top=fd_exhaustion(supported)  expected rank=1 supported  culprit_named=True  entities=['fdleak (pid 173954, 1024/1024 fds)']
+[04:55:30] == disk_full rep 1
+   auto   state_fs_full   +3.84s  top=disk_full(supported)  expected rank=1 supported  culprit_named=True  entities=['/var/tmp/rewind-m/rewind-full (ext4, 0 KiB free)']
+[04:56:16] == upstream_timeout rep 1
+   auto   state_syn_sent  +3.88s  top=upstream_unreachable(supported)  expected rank=1 supported  culprit_named=True  entities=['remote 10.204.0.2:5432']
+[04:57:03] == memory_leak rep 1
+   manual manual          +12.19s  top=memory_leak(supported)  expected rank=1 supported  culprit_named=True  entities=['memleak (pid 174659)']
+[04:57:57] == noisy_neighbor rep 1
+   auto   cpu_psi         +4.86s  top=cpu_contention(supported)  expected rank=1 supported  culprit_named=True  entities=['stress-ng-cpu', 'stress-ng-cpu', 'stress-ng-cpu', 'stress-ng-cpu']
+[04:58:44] == fsync_storm rep 1
+   auto   state_disk_busy +7.87s  top=disk_saturation(supported)  expected rank=1 supported  culprit_named=None  entities=['8:96', 'kworker/u24:3', 'jbd2/sdg-8', 'fio']
+[04:59:34] == inode_exhaustion rep 1
+   auto   state_fs_inodes +7.85s  top=disk_full(supported)  expected rank=1 supported  culprit_named=True  entities=['/var/tmp/rewind-m/rewind-ino (ext4, 0 inodes free)']
+[05:00:24] == bursty_throttle rep 1
+   auto   state_cpu_throttling +7.87s  top=cgroup_cpu_throttling(supported)  expected rank=1 supported  culprit_named=True  entities=['/rewind-m/burst']
+[05:01:14] == thread_leak rep 1
+   auto   state_pids_limit +7.86s  top=pid_exhaustion(supported)  expected rank=1 supported  culprit_named=True  entities=['/rewind-m/threads', 'threadleak']
+[05:02:04] == zombie_leak rep 1
+   auto   state_pids_limit +7.86s  top=pid_exhaustion(supported)  expected rank=1 supported  culprit_named=True  entities=['/rewind-m/zombies', 'zombier']
+[05:02:54] == stuck_io rep 1
+   auto   io_psi          +3.88s  top=io_stall(supported)  expected rank=1 supported  culprit_named=True  entities=['stuckw']
+[05:03:41] == fs_io_error rep 1
+   auto   state_kernel_error +1.82s  top=storage_error(weak)  expected rank=1 weak  culprit_named=True  entities=['dm-0 on /var/tmp/rewind-m/rewind-err']
+[05:04:25] == disk_throttled rep 1
+   auto   io_psi          +3.78s  top=io_stall(supported)  expected rank=2 weak  culprit_named=None  entities=['fio', 'rewind']
+[05:05:12] == dns_timeout rep 1
+   manual manual          +12.28s  top=cpu_contention(not_supported)  expected rank=None None  culprit_named=None  entities=['dockerd', 'testapp', 'testapp', 'kworker/3:1']
+[05:06:06] == port_exhaustion rep 1
+   auto   state_time_wait +5.82s  top=port_exhaustion(supported)  expected rank=1 supported  culprit_named=True  entities=['remote 10.204.0.2:8080', 'remote 127.0.0.1:9498']
+[05:06:56] == no_fault rep 2
+   manual manual          +12.27s  top=cpu_contention(not_supported)  expected rank=None None  culprit_named=None  entities=['containerd', 'dockerd', 'kworker/6:0', 'k3s']
+[05:07:50] == cpu_saturation rep 2
+   auto   cpu_psi         +4.85s  top=cpu_contention(supported)  expected rank=1 supported  culprit_named=None  entities=['stress-ng-cpu', 'stress-ng-cpu', 'stress-ng-cpu', 'stress-ng-cpu']
+[05:08:37] == cgroup_throttle rep 2
+   auto   cpu_psi         +4.86s  top=cgroup_cpu_throttling(supported)  expected rank=1 supported  culprit_named=None  entities=['/rewind-m/thr']
+[05:09:23] == memory_oom rep 2
+   auto   state_oom_kill  +1.85s  top=memory_oom(supported)  expected rank=1 supported  culprit_named=None  entities=['/rewind-m', 'stress-ng-vm', 'stress-ng-vm', 'stress-ng-vm']
+[05:10:07] == memory_pressure rep 2
+   auto   state_memory_pressure +5.84s  top=memory_pressure(supported)  expected rank=1 supported  culprit_named=None  entities=['/rewind-m/memhigh']
+[05:10:55] == disk_saturation rep 2
+   auto   disk_queue      +3.89s  top=disk_saturation(weak)  expected rank=1 weak  culprit_named=None  entities=['8:96', 'fio', 'fio', 'fio']
+[05:11:44] == tcp_loss rep 2
+   auto   tcp_retransmit  +7.41s  top=tcp_loss(supported)  expected rank=1 supported  culprit_named=None  entities=['10.204.0.2:9500']
+[05:12:34] == close_wait_leak rep 2
+   auto   state_close_wait +5.84s  top=socket_leak(supported)  expected rank=1 supported  culprit_named=None  entities=['local port 35001']
+[05:13:22] == listen_overflow rep 2
+   auto   state_listen_overflow +1.83s  top=listen_overflow(supported)  expected rank=1 supported  culprit_named=None  entities=['listener port 46043 (backlog 8)']
+[05:14:06] == fork_storm rep 2
+   auto   state_pids_limit +3.84s  top=pid_exhaustion(supported)  expected rank=1 supported  culprit_named=None  entities=['/rewind-m/pids', 'sleep']
+[05:14:52] == dentry_bloat rep 2
+   auto   state_slab_growth +5.85s  top=kernel_memory_growth(weak)  expected rank=1 weak  culprit_named=None  entities=[]
+[05:15:41] == fd_leak rep 2
+   auto   state_fd_limit  +9.85s  top=fd_exhaustion(supported)  expected rank=1 supported  culprit_named=True  entities=['fdleak (pid 211310, 1024/1024 fds)']
+[05:16:33] == disk_full rep 2
+   auto   state_fs_full   +3.84s  top=disk_full(supported)  expected rank=1 supported  culprit_named=True  entities=['/var/tmp/rewind-m/rewind-full (ext4, 0 KiB free)']
+[05:17:19] == upstream_timeout rep 2
+   auto   state_syn_sent  +3.84s  top=upstream_unreachable(supported)  expected rank=1 supported  culprit_named=True  entities=['remote 10.204.0.2:5432']
+[05:18:05] == memory_leak rep 2
+   manual manual          +12.49s  top=memory_leak(supported)  expected rank=1 supported  culprit_named=True  entities=['memleak (pid 211999)']
+[05:18:59] == noisy_neighbor rep 2
+   auto   cpu_saturation  +4.85s  top=cpu_contention(supported)  expected rank=1 supported  culprit_named=True  entities=['stress-ng-cpu', 'stress-ng-cpu', 'stress-ng-cpu', 'stress-ng-cpu']
+[05:19:45] == fsync_storm rep 2
+   auto   state_disk_busy +7.84s  top=disk_saturation(supported)  expected rank=1 supported  culprit_named=None  entities=['8:96', 'jbd2/sdg-8', 'fio', 'fio']
+[05:20:35] == inode_exhaustion rep 2
+   auto   state_fs_inodes +7.86s  top=disk_full(supported)  expected rank=1 supported  culprit_named=True  entities=['/var/tmp/rewind-m/rewind-ino (ext4, 0 inodes free)']
+[05:21:24] == bursty_throttle rep 2
+   auto   state_cpu_throttling +7.88s  top=cgroup_cpu_throttling(weak)  expected rank=1 weak  culprit_named=True  entities=['/rewind-m/burst']
+[05:22:14] == thread_leak rep 2
+   auto   state_pids_limit +7.91s  top=pid_exhaustion(supported)  expected rank=1 supported  culprit_named=True  entities=['/rewind-m/threads', 'threadleak']
+[05:23:04] == zombie_leak rep 2
+[12:17:13] node: 12 cpus, kernel 6.6.87.2-microsoft-standard-WSL2; baseline 30s, detect window 12s, reps 2, shipped defaults
+[12:17:13] == zombie_leak rep 2
+   manual manual          +12.26s  top=cpu_contention(not_supported)  expected rank=None not_supported  culprit_named=False  entities=['kworker/0:2', 'kworker/10:1', 'kworker/9:2', 'rewind']
+[12:18:08] == stuck_io rep 2
+   manual manual          +32.02s  top=io_stall(supported)  expected rank=1 supported  culprit_named=True  entities=['stuckw', 'rewind']
+[12:19:22] == fs_io_error rep 2
+   auto   state_kernel_error +1.88s  top=storage_error(weak)  expected rank=1 weak  culprit_named=True  entities=['dm-0 on /var/tmp/rewind-m/rewind-err']
+[12:20:06] == disk_throttled rep 2
+   manual manual          +12.35s  top=cpu_contention(not_supported)  expected rank=None not_supported  culprit_named=None  entities=['kworker/2:1H', 'kworker/1:1H', 'kworker/0:1H', 'containerd']
+[12:21:01] == dns_timeout rep 2
+   manual manual          +12.27s  top=cpu_contention(not_supported)  expected rank=None None  culprit_named=None  entities=['kworker/1:2', 'k3s', 'testapp', 'argocd-applicat']
+[12:21:55] == port_exhaustion rep 2
+   auto   state_time_wait +5.84s  top=port_exhaustion(supported)  expected rank=1 supported  culprit_named=True  entities=['remote 10.204.0.2:8080', 'remote 127.0.0.1:9498']
+[12:24:10] node: 12 cpus, kernel 6.6.87.2-microsoft-standard-WSL2; baseline 30s, detect window 12s, reps 2, shipped defaults
+[12:24:10] == zombie_leak rep 2
+   auto   state_pids_limit +7.84s  top=pid_exhaustion(supported)  expected rank=1 supported  culprit_named=True  entities=['/rewind-m/zombies', 'zombier']
+[12:25:00] == stuck_io rep 2
+   auto   io_psi          +3.77s  top=io_stall(supported)  expected rank=1 supported  culprit_named=True  entities=['stuckw', 'rewind']
+[12:25:47] == disk_throttled rep 2
+   auto   io_psi          +3.8s  top=disk_saturation(weak)  expected rank=1 weak  culprit_named=None  entities=['8:48', 'jbd2/sdd-8', 'jbd2/loop0-8', 'kworker/u24:6']

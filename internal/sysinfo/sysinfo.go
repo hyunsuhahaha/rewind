@@ -103,9 +103,13 @@ type TCPCounters struct {
 	RetransSegs uint64 `json:"retrans_segs"`
 }
 
-func ReadTCPCounters() (TCPCounters, error) {
+func ReadTCPCounters() (TCPCounters, error) { return ReadTCPCountersAt("/proc") }
+
+// ReadTCPCountersAt reads <proc>/net/snmp: "/proc" for the reader's own
+// network namespace, "/proc/<pid>" for the namespace of that process.
+func ReadTCPCountersAt(proc string) (TCPCounters, error) {
 	var t TCPCounters
-	b, err := os.ReadFile("/proc/net/snmp")
+	b, err := os.ReadFile(proc + "/net/snmp")
 	if err != nil {
 		return t, err
 	}

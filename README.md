@@ -94,6 +94,9 @@ REWIND의 접근:
 
 ## 화면
 
+- 메인: 노드 3D 뷰 (`#/`). 워크로드(= netns = 파드)별 타워, 가운데 DaemonSet 에이전트, 파드 간 TCP 연결, 에이전트 자신의 관측 비용. 데이터는 `GET /api/node` (마지막 키프레임 2개, 추가 수집 없음)
+- 데모 워크로드: `experiments/demo_pods.sh up|down`
+
 데모 장애(`experiments/demo_incident.sh`)의 실제 번들. 구성: CPU를 포화시키는 cgroup, CPU 상한으로 스로틀링되는 cgroup, 그 안에서 CLOSE_WAIT를 쌓는 서버. 자동 트리거 `cpu_saturation`으로 감지.
 
 **장애 상세** — 트리거 조건, 보존 구간(직전 56 s / 이후 20 s), 유실 0, 근거가 붙은 원인 후보
@@ -149,6 +152,7 @@ curl -XPOST 127.0.0.1:9090/api/trigger -H 'Content-Type: application/json' -d '{
 | | |
 |---|---|
 | `GET /api/status` | 상태 머신, 버퍼, governor, 키프레임 저장소 |
+| `GET /api/node` | 노드 뷰: netns(파드)별 CPU·메모리·소켓·신호, 파드 간 연결 |
 | `POST /api/trigger` | 수동 트리거 |
 | `GET /api/incidents`, `/api/incidents/{id}` | 목록, manifest·분석·상태 요약 |
 | `GET /api/incidents/{id}/timeline`, `/events` | 원본 이벤트 기반 버킷, 원본 이벤트 조회 |
@@ -161,6 +165,8 @@ curl -XPOST 127.0.0.1:9090/api/trigger -H 'Content-Type: application/json' -d '{
 
 - 포함: 단일 노드 에이전트, pull 방식 플릿 콘솔
 - 미수집: 패킷 payload, HTTP body, 인증 정보, TLS 평문
-- 초안: `deploy/helm/rewind` (DaemonSet, privileged 대신 CAP_BPF/CAP_PERFMON), 클러스터 미검증
+- 초안: `deploy/helm/rewind` (DaemonSet, privileged 대신 CAP_BPF/CAP_PERFMON, system-node-critical, CPU limit 없음), 클러스터 미검증
+- 파드 netns: 소켓·TCP 카운터를 netns별로 수집, 파드 안 장애 자동 탐지 8/8 (수정 전 4/8) — [실험 P](docs/investigation.md)
+- 미구현: 번들의 노드 외부 업로드 (노드 소실 시 번들도 소실)
 - 예정: Alertmanager 연동
 - 측정 한계: WSL2 단일 호스트 (각 문서에 명시)

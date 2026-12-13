@@ -1,0 +1,1 @@
+time=2026-12-13T13:33:04.201+09:00 level=INFO msg="rewind agent running" listen=127.0.0.1:9496 bundles=/var/lib/rewind-p2 policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false

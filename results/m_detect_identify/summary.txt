@@ -29,5 +29,6 @@ expected cause ranked first    17/20   (of which 'supported': 14)
 runs with another cause also 'supported'  2/20
 detection latency (auto)       median 4.84 s, max 7.34 s
 false triggers during baselines 0 (over 22 baselines of the run)
-no_fault: auto triggers 0/2, verdicts ['unknown', 'unknown'], top ['disk_saturation/not_supported', 'cpu_contention/not_supported']
+no_fault (control): auto triggers 0/2, verdicts ['unknown', 'unknown'], top ['disk_saturation/not_supported', 'cpu_contention/not_supported'], supported causes [[], []]
+automatic triggers by rule     {'cpu_psi': 4, 'disk_queue': 2, 'tcp_retransmit': 4}
 not detected in at least one rep: close_wait_leak, dentry_bloat, fork_storm, memory_oom, memory_pressure

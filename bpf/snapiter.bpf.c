@@ -47,6 +47,10 @@ struct task_rec {
 	__u32 next_fd;
 	__u32 max_fds;    /* allocated fd table size */
 	__u64 nofile_cur; /* RLIMIT_NOFILE soft limit */
+	/* network namespace (inode number, as /proc/<pid>/ns/net): sockets and
+	 * /proc/net counters are per netns, so the agent walks each one */
+	__u32 net_ns;
+	__u32 _pad;
 };
 
 struct tcp_rec {
@@ -138,6 +142,7 @@ int snap_task(struct bpf_iter__task *ctx)
 			r->max_fds = BPF_CORE_READ(files, fdt, max_fds);
 		}
 		r->nofile_cur = BPF_CORE_READ(t, signal, rlim[7].rlim_cur); /* RLIMIT_NOFILE */
+		r->net_ns = BPF_CORE_READ(t, nsproxy, net_ns, ns.inum); /* 0 once exiting (nsproxy NULL) */
 	}
 	bpf_seq_write(seq, r, sizeof(*r));
 	return 0;

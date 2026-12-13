@@ -3,6 +3,7 @@ import { fmtBytes, fmtNum, fmtUs, fmtWallShort as fmtWall, fmtWhen, getJSON, pos
 import { EventLanes, HistCompare, SignalLanes, type Lane } from "./charts";
 import { StatePanel } from "./StatePanel";
 import { AgentControl, Fleet } from "./Console";
+import { NodeOverview } from "./NodeOverview";
 import type { Analysis, Candidate, Detail, EventRow, Evidence, Sample, Summary, Timeline } from "./types";
 
 const TYPE_META: Record<string, { label: string; color: string }> = {
@@ -48,7 +49,10 @@ export default function App() {
         </a>
         {!fleet && (
           <nav className="topnav">
-            <a href="#/" className={!m && hash !== "#/control" ? "active" : ""}>
+            <a href="#/" className={!m && (hash === "" || hash === "#/") ? "active" : ""}>
+              Node
+            </a>
+            <a href="#/incidents" className={m || hash === "#/incidents" ? "active" : ""}>
               Incidents
             </a>
             <a href="#/control" className={hash === "#/control" ? "active" : ""}>
@@ -58,7 +62,9 @@ export default function App() {
         )}
         {!fleet && <LiveStatus />}
       </header>
-      <main>{fleet ? <Fleet /> : m ? <IncidentView id={m[1]} /> : hash === "#/control" ? <AgentControl /> : <IncidentList />}</main>
+      <main className={!fleet && !m && (hash === "" || hash === "#/") ? "main-stage" : ""}>
+        {fleet ? <Fleet /> : m ? <IncidentView id={m[1]} /> : hash === "#/control" ? <AgentControl /> : hash === "#/incidents" ? <IncidentList /> : <NodeOverview />}
+      </main>
     </div>
   );
 }
@@ -400,7 +406,7 @@ function IncidentView({ id }: { id: string }) {
   return (
     <section>
       <div className="crumbs">
-        <a href="#/">INCIDENT LOG</a> / {id}
+        <a href="#/incidents">INCIDENT LOG</a> / {id}
       </div>
       <div className="head">
         <div>

@@ -5,6 +5,12 @@ import json, sys, collections
 
 out = sys.argv[1]
 rows = [json.loads(l) for l in open(f"{out}/results.jsonl")]
+# detection is decided by the bundle's own trigger, not by whether the driver
+# saw the manifest inside its wait: a trigger that fired at +11.9 s but
+# persisted after the 12 s wait was recorded as "manual" by the driver
+for r in rows:
+    if r.get("trigger_type") and r["trigger_type"] != "manual":
+        r["trigger"] = "auto"
 if "--last" in sys.argv:
     r = rows[-1]
     print(f"   {r['trigger']:6} {r['trigger_type']:15} +{r['latency_s']}s  top={r['top']['id']}({r['top']['verdict']})"

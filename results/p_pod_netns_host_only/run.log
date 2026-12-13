@@ -1,0 +1,21 @@
+[13:16:55] node: 12 cpus, kernel 6.6.87.2-microsoft-standard-WSL2; baseline 30s, detect window 12s, reps 2, shipped defaults
+[13:16:55] == pod_no_fault rep 1
+   manual manual          +12.25s  top=cpu_contention(not_supported)  expected rank=None None  culprit_named=None  entities=['kworker/0:3', 'dockerd', 'kworker/6:1', 'kworker/3:3']
+[13:17:50] == pod_close_wait_leak rep 1
+   manual manual          +12.23s  top=cpu_contention(not_supported)  expected rank=None not_supported  culprit_named=False  entities=['kworker/9:2', 'testapp', 'containerd-shim', 'kworker/6:1']
+[13:18:44] == pod_listen_overflow rep 1
+   auto   tcp_retransmit  +4.47s  top=tcp_loss(weak)  expected rank=None not_supported  culprit_named=False  entities=['127.0.0.1:8080', '172.21.0.3:5432']
+[13:19:30] == pod_tcp_loss rep 1
+   auto   tcp_retransmit  +11.98s  top=tcp_loss(weak)  expected rank=1 weak  culprit_named=True  entities=['10.205.0.1:9501', '10.205.0.2:38636', '::ffff:192.168.65.1:29778']
+[13:20:25] == pod_port_exhaustion rep 1
+   manual manual          +12.42s  top=disk_saturation(not_supported)  expected rank=None not_supported  culprit_named=False  entities=[]
+[13:21:20] == pod_no_fault rep 2
+   manual manual          +12.29s  top=cpu_contention(not_supported)  expected rank=None None  culprit_named=None  entities=['k3s', 'containerd', 'kworker/10:0', 'ksoftirqd/9']
+[13:22:14] == pod_close_wait_leak rep 2
+   manual manual          +12.32s  top=cpu_contention(not_supported)  expected rank=None not_supported  culprit_named=False  entities=['kworker/6:0', 'kworker/2:0', 'kworker/0:3', 'kworker/3:3']
+[13:23:09] == pod_listen_overflow rep 2
+   auto   tcp_retransmit  +4.46s  top=tcp_loss(weak)  expected rank=None not_supported  culprit_named=False  entities=['127.0.0.1:8080']
+[13:23:55] == pod_tcp_loss rep 2
+   auto   tcp_retransmit  +8.96s  top=tcp_loss(weak)  expected rank=1 weak  culprit_named=True  entities=['10.205.0.1:9501']
+[13:24:48] == pod_port_exhaustion rep 2
+   manual manual          +12.43s  top=cpu_contention(not_supported)  expected rank=None not_supported  culprit_named=False  entities=['kworker/1:1', 'python3', 'containerd', 'k3s']

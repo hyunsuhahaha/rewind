@@ -11,6 +11,7 @@
 package analysis
 
 import (
+	"regexp"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -626,6 +627,16 @@ func analyze(m bundle.Manifest, samples []sampler.Sample, a *aggs, st *snapshot.
 		if psiUp && !rose(blkP99, 4, 16384) {
 			c.Contradicting = append(c.Contradicting, inf("tasks stalled on I/O while device latency stayed normal: contention may be above the block layer (filesystem locks, writeback throttling, page cache / reclaim)", ""))
 		}
+		// Synchronous writers (fsync per write) keep the queue at about one
+		// request per writer, so queue depth stays low while the device is
+		// busy all the time. Device busy time from /proc/diskstats is a
+		// second source next to PSI. Added after experiment N (fsync_storm:
+		// util 94.7%, queue 1.95, PSI 15.9%), disclosed in docs/investigation.md.
+		if u, ok := sv.get("disk.busiest_util_pct"); ok && u.Fired && psiUp && !queueUp {
+			score += 2
+			c.Supporting = append(c.Supporting, Evidence{Kind: "fact", Text: indText(u), Ref: refState},
+				inf("the device was busy most of the time with a short queue: synchronous I/O (fsync per write) serialised on the device", refState))
+		}
 		if blkCnt.Incident > 0 && blkCnt.Incident >= blkCnt.Baseline*3 && score >= 2 {
 			c.Supporting = append(c.Supporting, f(cmp(blkCnt), "metrics.json block_latency.count"))
 		}
@@ -791,34 +802,61 @@ func analyze(m bundle.Manifest, samples []sampler.Sample, a *aggs, st *snapshot.
 // retransmits concentrate on the overflowing listener's port, tcp_loss loses
 // its primary evidence (-2). Added after experiment M, where listen_overflow
 // ranked second behind tcp_loss in both runs (docs/investigation.md).
+//
+// The same holds for connect() calls left in SYN_SENT toward that listener
+// (upstream_unreachable): the "unreachable upstream" is this node's own
+// overloaded server. Added after experiment M2, where upstream_unreachable
+// ranked first in both listen_overflow runs.
 func explainRetransmitsByListenOverflow(cs []Candidate) {
-	var lo, tl *Candidate
+	var lo *Candidate
+	var victims []*Candidate
 	for i := range cs {
 		switch cs[i].ID {
 		case "listen_overflow":
 			lo = &cs[i]
-		case "tcp_loss":
-			tl = &cs[i]
+		case "tcp_loss", "upstream_unreachable":
+			victims = append(victims, &cs[i])
 		}
 	}
-	if lo == nil || tl == nil || lo.Score < 4 || tl.Score <= 0 {
+	if lo == nil || lo.Score < 4 {
 		return
 	}
+	for _, v := range victims {
+		explainByListener(lo, v)
+	}
+}
+
+func explainByListener(lo, tl *Candidate) {
+	if tl.Score <= 0 {
+		return
+	}
+	// port and network namespace: two pods can each listen on 8080
 	ports := map[string]bool{}
 	for _, e := range lo.Entities {
 		var p int
 		if _, err := fmt.Sscanf(e.Label, "listener port %d", &p); err == nil {
-			ports[fmt.Sprint(p)] = true
+			ports[fmt.Sprint(p)+"|"+netnsOf(e.Label)] = true
 		}
 	}
 	for _, e := range tl.Entities {
-		if i := strings.LastIndexByte(e.Label, ':'); i >= 0 && ports[e.Label[i+1:]] {
+		if m := remotePortRe.FindStringSubmatch(e.Label); m != nil && ports[m[1]+"|"+netnsOf(e.Label)] {
 			tl.Score -= 2
 			tl.Contradicting = append(tl.Contradicting, Evidence{Kind: "inference", Ref: refState,
-				Text: fmt.Sprintf("the retransmits go to %s, a local listener whose accept queue overflowed: they are clients retrying dropped handshakes, explained by the overflow rather than by packet loss", e.Label)})
+				Text: fmt.Sprintf("%s is a local listener whose accept queue overflowed: the retransmitted or unanswered handshakes are clients whose SYNs it dropped, explained by the overflow rather than by the network or a remote upstream", e.Label)})
 			return
 		}
 	}
+}
+
+// remotePortRe: the port of "remote 10.0.0.5:8080 in netns of app" or "10.0.0.5:8080"
+var remotePortRe = regexp.MustCompile(`:(\d+)(?:\s|$)`)
+
+// netnsOf: the " in netns of <owner>" suffix of an entity label ("" = host netns)
+func netnsOf(label string) string {
+	if i := strings.Index(label, " in netns of "); i >= 0 {
+		return label[i:]
+	}
+	return ""
 }
 
 func indTop(i snapshot.Indicator) string {

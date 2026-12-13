@@ -1,0 +1,6 @@
+idle       tasks-iter cpu/snapshot  median 216 us [159-269]  (29 processes)
+idle       fs component cpu p50     median 285 us [284-378]  wall p95 432 us
+idle       state rules per keyframe mean 1499.65 us, max 2973.161 us over 44 keyframes -> 0.000750 cores at a 2 s keyframe interval
+procs5000  tasks-iter cpu/snapshot  median 9961 us [8282-10045]  (5024 processes)
+procs5000  fs component cpu p50     median 288 us [270-304]  wall p95 406 us
+procs5000  state rules per keyframe mean 2533.4 us, max 5270.3 us over 44 keyframes -> 0.001267 cores at a 2 s keyframe interval

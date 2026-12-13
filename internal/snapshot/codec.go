@@ -26,7 +26,8 @@ func (s *Socket) ID() SockID {
 	if s.Sk != 0 {
 		return SockID{Sk: s.Sk}
 	}
-	return SockID{Key: fmt.Sprintf("%s:%d>%s:%d", s.Src, s.SPort, s.Dst, s.DPort)}
+	// two pods can both have 127.0.0.1:8080: the netns is part of the tuple
+	return SockID{Key: fmt.Sprintf("%d/%s:%d>%s:%d", s.NetNS, s.Src, s.SPort, s.Dst, s.DPort)}
 }
 
 // Frame is one line of state/keyframes.jsonl. The first frame is "full";

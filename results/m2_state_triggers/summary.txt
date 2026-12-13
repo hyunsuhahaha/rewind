@@ -1,0 +1,34 @@
+== per scenario (each rep): detection, then identification
+scenario           detected   trigger           latency  top candidate                      expected               rank verdict
+no_fault           MISSED     manual                  -  cpu_contention (not_supported)     (none)                    - -
+no_fault           MISSED     manual                  -  cpu_contention (not_supported)     (none)                    - -
+cpu_saturation     auto       cpu_psi            +4.91s  cpu_contention (supported)         cpu_contention            1 supported
+cpu_saturation     auto       cpu_psi             +4.9s  cpu_contention (supported)         cpu_contention            1 supported
+cgroup_throttle    auto       cpu_psi            +4.88s  cgroup_cpu_throttling (supported)  cgroup_cpu_throttling     1 supported
+cgroup_throttle    auto       cpu_psi             +4.9s  cgroup_cpu_throttling (supported)  cgroup_cpu_throttling     1 supported
+memory_oom         auto       state_oom_kill     +1.85s  memory_oom (supported)             memory_oom                1 supported
+memory_oom         auto       state_oom_kill     +1.84s  memory_oom (supported)             memory_oom                1 supported
+memory_pressure    auto       state_memory_pressure   +5.88s  memory_pressure (supported)        memory_pressure           1 supported
+memory_pressure    auto       state_memory_pressure   +5.86s  memory_pressure (supported)        memory_pressure           1 supported
+disk_saturation    auto       disk_queue         +3.87s  disk_saturation (weak)             disk_saturation           1 weak
+disk_saturation    auto       disk_queue         +3.86s  disk_saturation (weak)             disk_saturation           1 weak
+tcp_loss           auto       tcp_retransmit     +6.28s  tcp_loss (supported)               tcp_loss                  1 supported
+tcp_loss           auto       tcp_retransmit     +7.32s  tcp_loss (supported)               tcp_loss                  1 supported
+close_wait_leak    auto       state_close_wait   +5.92s  socket_leak (supported)            socket_leak               1 supported
+close_wait_leak    auto       state_close_wait   +5.85s  socket_leak (supported)            socket_leak               1 supported
+listen_overflow    auto       state_listen_overflow   +1.92s  upstream_unreachable (supported)   listen_overflow           2 supported
+listen_overflow    auto       state_listen_overflow   +1.88s  upstream_unreachable (supported)   listen_overflow           2 supported
+fork_storm         auto       state_pids_limit   +3.86s  pid_exhaustion (supported)         pid_exhaustion            1 supported
+fork_storm         auto       state_pids_limit   +3.91s  pid_exhaustion (supported)         pid_exhaustion            1 supported
+dentry_bloat       auto       state_slab_growth   +5.86s  kernel_memory_growth (weak)        kernel_memory_growth      1 weak
+dentry_bloat       auto       state_slab_growth   +5.88s  kernel_memory_growth (weak)        kernel_memory_growth      1 weak
+
+== totals over fault runs
+detected automatically         20/20
+expected cause ranked first    18/20   (of which 'supported': 14)
+runs with another cause also 'supported'  2/20
+detection latency (auto)       median 4.9 s, max 7.32 s
+false triggers during baselines 0 (over 22 baselines of the run)
+no_fault (control): auto triggers 0/2, verdicts ['unknown', 'unknown'], top ['cpu_contention/not_supported', 'cpu_contention/not_supported'], supported causes [[], []]
+automatic triggers by rule     {'cpu_psi': 4, 'state_oom_kill': 2, 'state_memory_pressure': 2, 'disk_queue': 2, 'tcp_retransmit': 2, 'state_close_wait': 2, 'state_listen_overflow': 2, 'state_pids_limit': 2, 'state_slab_growth': 2}
+not detected in at least one rep: -

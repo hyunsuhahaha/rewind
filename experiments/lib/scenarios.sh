@@ -7,7 +7,10 @@
 # CAUSE_<name> (the investigation candidate that should rank first, experiment M).
 newcg() { mkdir -p "$CG/$1"; echo "$CG/$1"; }
 # run a command inside cgroup $1 in the background, remember its pid
-incg() { local cg=$1; shift; ( echo $BASHPID > "$cg/cgroup.procs"; exec "$@" ) & FAULT_PIDS="$FAULT_PIDS $!"; }
+# stdin is passed on explicitly: without job control, bash gives a background
+# command /dev/null as stdin, which silently dropped heredoc scripts
+# (`incg cg python3 - <<'PY'`) in the first N/N2 run
+incg() { local cg=$1; shift; ( echo $BASHPID > "$cg/cgroup.procs"; exec "$@" ) <&0 & FAULT_PIDS="$FAULT_PIDS $!"; }
 
 # ---------------------------------------------------------------- scenarios
 # Each defines fault_<name> (inject, background) and EXPECT_<name> (indicators that name the cause).
@@ -414,3 +417,125 @@ PY
 undo_port_exhaustion() { undo_dns_timeout; }
 
 CATALOG="inode_exhaustion bursty_throttle thread_leak zombie_leak stuck_io fs_io_error disk_throttled dns_timeout port_exhaustion"
+
+# ---------------------------------------------------------------- pod network namespaces (experiment P)
+# The socket scenarios above all run in the agent's own (host) netns. On a
+# Kubernetes node every pod has its own netns, and sockets and /proc/net
+# counters are per netns. These run the same faults inside a pod-like
+# sandbox: own netns (lo + veth to the host, as CNI bridges/ptp plugins do),
+# own cgroup, a "pause" process that holds the netns and has its lowest pid
+# (as with containerd/CRI-O sandboxes), then the workload.
+POD=rwpod
+pod_up() {
+  ip netns add $POD; ip -n $POD link set lo up
+  ip link add rwpveth0 type veth peer name rwpveth1; ip link set rwpveth1 netns $POD
+  ip addr add 10.205.0.1/24 dev rwpveth0; ip link set rwpveth0 up
+  ip -n $POD addr add 10.205.0.2/24 dev rwpveth1; ip -n $POD link set rwpveth1 up
+  ip -n $POD route add default via 10.205.0.1
+  PODCG=$(newcg pod)
+  # exec through a symlink: the task's comm is the link name
+  ln -sf "$(command -v sleep)" "$SCR/pause"; ln -sf "$(command -v python3)" "$SCR/podapp"
+  ln -sf "$PWD/bin/rwbench" "$SCR/podsend"
+  incg "$PODCG" ip netns exec $POD "$SCR/pause" infinity
+  sleep 0.3
+}
+pod_down() { ip netns del $POD 2>/dev/null; ip link del rwpveth0 2>/dev/null; }
+inpod() { incg "$PODCG" ip netns exec $POD "$@"; }
+
+CAUSE_pod_close_wait_leak=socket_leak; CULPRIT_pod_close_wait_leak="netns of podapp"
+pre_pod_close_wait_leak() { pod_up; }
+fault_pod_close_wait_leak() {
+  inpod "$SCR/podapp" - <<'PY'
+import socket, threading, time
+srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+srv.bind(("127.0.0.1", 8080)); srv.listen(1024)
+leak = []
+def acc():
+    while True:
+        c, _ = srv.accept(); leak.append(c)   # never closed
+threading.Thread(target=acc, daemon=True).start()
+for i in range(300):
+    s = socket.create_connection(("127.0.0.1", 8080)); s.close()
+    time.sleep(0.03)
+time.sleep(300)
+PY
+}
+undo_pod_close_wait_leak() { pod_down; }
+
+CAUSE_pod_listen_overflow=listen_overflow; CULPRIT_pod_listen_overflow="netns of podapp"
+pre_pod_listen_overflow() { pod_up; }
+fault_pod_listen_overflow() {
+  inpod "$SCR/podapp" - <<'PY'
+import socket, time
+srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+srv.bind(("0.0.0.0", 8080)); srv.listen(8)   # stalled: never accepts
+cl = []
+for i in range(400):
+    s = socket.socket(); s.setblocking(False)
+    try: s.connect(("127.0.0.1", 8080))
+    except OSError: pass
+    cl.append(s); time.sleep(0.02)
+time.sleep(300)
+PY
+}
+undo_pod_listen_overflow() { pod_down; }
+
+# pod -> service on the host network: loss on the pod's own interface, so
+# the retransmissions are counted in the pod's netns only
+CAUSE_pod_tcp_loss=tcp_loss; CULPRIT_pod_tcp_loss=10.205.0.1
+pre_pod_tcp_loss() {
+  pod_up
+  ./bin/rwbench tcpsink --listen 10.205.0.1:9501 --duration 300s >/dev/null 2>&1 & FAULT_PIDS="$FAULT_PIDS $!"
+  sleep 0.5
+  inpod "$SCR/podsend" tcpsend --connect 10.205.0.1:9501 --duration 300s
+  ip netns exec $POD tc qdisc add dev rwpveth1 root netem delay 5ms
+}
+fault_pod_tcp_loss() { ip netns exec $POD tc qdisc change dev rwpveth1 root netem loss 15% delay 5ms; }
+undo_pod_tcp_loss() { pod_down; }
+
+# the pod is the HTTP client without keep-alive, the upstream another pod on
+# the same node (direct veth, as on a node-local bridge): ephemeral ports of
+# the client pod's netns. Smoke runs with the upstream in the agent's netns
+# (thread-per-connection, then asyncio) never got there: the upstream fell
+# behind accepting (4083 CLOSE_WAIT = its full accept queue, client ports in
+# FIN_WAIT2, not TIME_WAIT). The same server as port_exhaustion, which kept
+# up in N2 (19.4k client TIME_WAIT in 12 s), in its own netns.
+CAUSE_pod_port_exhaustion=port_exhaustion; CULPRIT_pod_port_exhaustion=10.206.0.1:8080
+pre_pod_port_exhaustion() {
+  pod_up
+  ip netns add $NS; ip link add rwpveth2 type veth peer name rwpveth3
+  ip link set rwpveth2 netns $POD; ip link set rwpveth3 netns $NS
+  ip -n $POD addr add 10.206.0.2/24 dev rwpveth2; ip -n $POD link set rwpveth2 up
+  ip -n $NS addr add 10.206.0.1/24 dev rwpveth3; ip -n $NS link set rwpveth3 up; ip -n $NS link set lo up
+  ip netns exec $NS python3 - <<'PY' & FAULT_PIDS="$FAULT_PIDS $!"
+import socket, threading
+ls = socket.socket(); ls.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+ls.bind(("10.206.0.1", 8080)); ls.listen(4096)
+def h(c):
+    while c.recv(4096): pass
+    c.close()
+while True:
+    c, _ = ls.accept(); threading.Thread(target=h, args=(c,), daemon=True).start()
+PY
+}
+fault_pod_port_exhaustion() {
+  inpod "$SCR/podapp" - <<'PY'
+import os, socket, time
+for _ in range(7):
+    if os.fork() == 0: break
+while True:
+    s = socket.socket()
+    try: s.connect(("10.206.0.1", 8080)); s.sendall(b"GET / HTTP/1.0\r\n\r\n")
+    except OSError: time.sleep(0.01)
+    finally: s.close()
+PY
+}
+undo_pod_port_exhaustion() { pod_down; ip netns del $NS 2>/dev/null; }
+
+# control: the sandbox with an idle workload, nothing injected
+CAUSE_pod_no_fault=""
+pre_pod_no_fault() { pod_up; }
+fault_pod_no_fault() { :; }
+undo_pod_no_fault() { pod_down; }
+
+PODS="pod_no_fault pod_close_wait_leak pod_listen_overflow pod_tcp_loss pod_port_exhaustion"

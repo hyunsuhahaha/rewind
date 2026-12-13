@@ -41,7 +41,7 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir -p "$SCR" "$CG"
-echo "+cpu +memory +pids +io" > "$CG/cgroup.subtree_control"
+for c in cpu memory pids io; do echo "+$c" > "$CG/cgroup.subtree_control" 2>/dev/null; done
 . experiments/lib/scenarios.sh
 
 # ---------------------------------------------------------------- driver

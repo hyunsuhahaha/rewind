@@ -1,0 +1,66 @@
+== per scenario (each rep): detection, then identification
+scenario           detected   trigger           latency  top candidate                      expected               rank verdict
+no_fault           MISSED     manual                  -  listen_overflow (not_supported)    (none)                    - -
+no_fault           MISSED     manual                  -  cpu_contention (not_supported)     (none)                    - -
+cpu_saturation     auto       cpu_saturation     +4.85s  cpu_contention (supported)         cpu_contention            1 supported
+cpu_saturation     auto       cpu_psi            +4.85s  cpu_contention (supported)         cpu_contention            1 supported
+cgroup_throttle    auto       cpu_psi            +4.92s  cgroup_cpu_throttling (supported)  cgroup_cpu_throttling     1 supported
+cgroup_throttle    auto       cpu_psi            +4.86s  cgroup_cpu_throttling (supported)  cgroup_cpu_throttling     1 supported
+memory_oom         auto       state_oom_kill     +1.89s  memory_oom (supported)             memory_oom                1 supported
+memory_oom         auto       state_oom_kill     +1.85s  memory_oom (supported)             memory_oom                1 supported
+memory_pressure    auto       state_memory_pressure   +5.85s  memory_pressure (supported)        memory_pressure           1 supported
+memory_pressure    auto       state_memory_pressure   +5.84s  memory_pressure (supported)        memory_pressure           1 supported
+disk_saturation    auto       disk_queue         +3.85s  disk_saturation (weak)             disk_saturation           1 weak
+disk_saturation    auto       disk_queue         +3.89s  disk_saturation (weak)             disk_saturation           1 weak
+tcp_loss           auto       tcp_retransmit     +6.28s  tcp_loss (supported)               tcp_loss                  1 supported
+tcp_loss           auto       tcp_retransmit     +7.41s  tcp_loss (supported)               tcp_loss                  1 supported
+close_wait_leak    auto       state_close_wait   +5.89s  socket_leak (supported)            socket_leak               1 supported
+close_wait_leak    auto       state_close_wait   +5.84s  socket_leak (supported)            socket_leak               1 supported
+listen_overflow    auto       state_listen_overflow   +1.85s  listen_overflow (supported)        listen_overflow           1 supported
+listen_overflow    auto       state_listen_overflow   +1.83s  listen_overflow (supported)        listen_overflow           1 supported
+fork_storm         auto       state_pids_limit   +3.91s  pid_exhaustion (supported)         pid_exhaustion            1 supported
+fork_storm         auto       state_pids_limit   +3.84s  pid_exhaustion (supported)         pid_exhaustion            1 supported
+dentry_bloat       auto       state_slab_growth   +5.87s  kernel_memory_growth (weak)        kernel_memory_growth      1 weak
+dentry_bloat       auto       state_slab_growth   +5.85s  kernel_memory_growth (weak)        kernel_memory_growth      1 weak
+fd_leak            auto       state_fd_limit     +9.88s  fd_exhaustion (supported)          fd_exhaustion             1 supported
+fd_leak            auto       state_fd_limit     +9.85s  fd_exhaustion (supported)          fd_exhaustion             1 supported
+disk_full          auto       state_fs_full      +3.84s  disk_full (supported)              disk_full                 1 supported
+disk_full          auto       state_fs_full      +3.84s  disk_full (supported)              disk_full                 1 supported
+upstream_timeout   auto       state_syn_sent     +3.88s  upstream_unreachable (supported)   upstream_unreachable      1 supported
+upstream_timeout   auto       state_syn_sent     +3.84s  upstream_unreachable (supported)   upstream_unreachable      1 supported
+memory_leak        MISSED     manual                  -  memory_leak (supported)            memory_leak               1 supported
+memory_leak        MISSED     manual                  -  memory_leak (supported)            memory_leak               1 supported
+noisy_neighbor     auto       cpu_psi            +4.86s  cpu_contention (supported)         cpu_contention            1 supported
+noisy_neighbor     auto       cpu_saturation     +4.85s  cpu_contention (supported)         cpu_contention            1 supported
+fsync_storm        auto       state_disk_busy    +7.87s  disk_saturation (supported)        disk_saturation           1 supported
+fsync_storm        auto       state_disk_busy    +7.84s  disk_saturation (supported)        disk_saturation           1 supported
+inode_exhaustion   auto       state_fs_inodes    +7.85s  disk_full (supported)              disk_full                 1 supported
+inode_exhaustion   auto       state_fs_inodes    +7.86s  disk_full (supported)              disk_full                 1 supported
+bursty_throttle    auto       state_cpu_throttling   +7.87s  cgroup_cpu_throttling (supported)  cgroup_cpu_throttling     1 supported
+bursty_throttle    auto       state_cpu_throttling   +7.88s  cgroup_cpu_throttling (weak)       cgroup_cpu_throttling     1 weak
+thread_leak        auto       state_pids_limit   +7.86s  pid_exhaustion (supported)         pid_exhaustion            1 supported
+thread_leak        auto       state_pids_limit   +7.91s  pid_exhaustion (supported)         pid_exhaustion            1 supported
+zombie_leak        auto       state_pids_limit   +7.86s  pid_exhaustion (supported)         pid_exhaustion            1 supported
+zombie_leak        auto       state_pids_limit   +7.84s  pid_exhaustion (supported)         pid_exhaustion            1 supported
+stuck_io           auto       io_psi             +3.88s  io_stall (supported)               io_stall                  1 supported
+stuck_io           auto       io_psi             +3.77s  io_stall (supported)               io_stall                  1 supported
+fs_io_error        auto       state_kernel_error   +1.82s  storage_error (weak)               storage_error             1 weak
+fs_io_error        auto       state_kernel_error   +1.88s  storage_error (weak)               storage_error             1 weak
+disk_throttled     auto       io_psi             +3.78s  io_stall (supported)               disk_saturation           2 weak
+disk_throttled     auto       io_psi              +3.8s  disk_saturation (weak)             disk_saturation           1 weak
+dns_timeout        MISSED     manual                  -  cpu_contention (not_supported)     (none)                    - -
+dns_timeout        MISSED     manual                  -  cpu_contention (not_supported)     (none)                    - -
+port_exhaustion    auto       state_time_wait    +5.82s  port_exhaustion (supported)        port_exhaustion           1 supported
+port_exhaustion    auto       state_time_wait    +5.84s  port_exhaustion (supported)        port_exhaustion           1 supported
+
+== totals over fault runs
+detected automatically         46/48
+expected cause ranked first    47/48   (of which 'supported': 39)
+runs with another cause also 'supported'  1/48
+detection latency (auto)       median 4.92 s, max 9.88 s
+false triggers during baselines 0 (over 52 baselines of the run)
+no_fault (control): auto triggers 0/2, verdicts ['unknown', 'unknown'], top ['listen_overflow/not_supported', 'cpu_contention/not_supported'], supported causes [[], []]
+dns_timeout (control): auto triggers 0/2, verdicts ['unknown', 'unknown'], top ['cpu_contention/not_supported', 'cpu_contention/not_supported'], supported causes [[], []]
+culprit named by the expected cause  24/24
+automatic triggers by rule     {'cpu_saturation': 2, 'cpu_psi': 4, 'state_oom_kill': 2, 'state_memory_pressure': 2, 'disk_queue': 2, 'tcp_retransmit': 2, 'state_close_wait': 2, 'state_listen_overflow': 2, 'state_pids_limit': 6, 'state_slab_growth': 2, 'state_fd_limit': 2, 'state_fs_full': 2, 'state_syn_sent': 2, 'state_disk_busy': 2, 'state_fs_inodes': 2, 'state_cpu_throttling': 2, 'io_psi': 4, 'state_kernel_error': 2, 'state_time_wait': 2}
+not detected in at least one rep: memory_leak

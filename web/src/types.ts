@@ -325,3 +325,37 @@ export interface StateSummary {
   new_processes: ProcRate[] | null;
   gone_processes: ProcRate[] | null;
 }
+
+// ---------------------------------------------------------------- live node view (GET /api/node)
+export interface NodeViewSignal { key: string; text: string; severity: "warning" | "critical" }
+export interface NodeViewProc { pid: number; comm: string; cpu_cores: number; rss_bytes: number; threads: number }
+export interface NodeViewGroup {
+  id: string;
+  kind: "host" | "pod";
+  name: string;
+  namespace?: string;
+  owner: string;
+  processes: number;
+  threads: number;
+  d_threads: number;
+  cpu_cores: number;
+  rss_bytes: number;
+  mem_limit_bytes?: number;
+  fd_max_pct: number;
+  sockets: Record<string, number>;
+  listen_full: number;
+  retrans_total: number;
+  top: NodeViewProc[];
+  signals: NodeViewSignal[];
+  health: "ok" | "warning" | "critical";
+}
+export interface NodeView {
+  ts_mono_ns: number;
+  node: { hostname: string; kernel: string; cpus: number; cpu_busy_cores: number; mem_total_bytes: number; mem_used_bytes: number; processes: number; sockets: number; netns: number };
+  recorder: { state: string; mode: string; governor_level: number; history_seconds: number; incident_id?: string; keyframes: number };
+  agent: { pid: number; cpu_cores: number; rss_bytes: number; keyframe_wall_us: number; hooks: number; netns_walk?: { namespaces: number; setns: number; procfs: number; skipped: number } };
+  groups: NodeViewGroup[];
+  links: { from: string; to: string; port: number; count: number }[];
+  firing: { rule: string; signal: string; consecutive_above: number }[];
+  note?: string;
+}

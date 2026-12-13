@@ -273,7 +273,30 @@ type NetState struct {
 	UDP     map[string]uint64 `json:"udp"`
 	Devs    []NetDev          `json:"devs"`
 	Softnet [][3]uint64       `json:"softnet"` // per cpu: processed, dropped, time_squeeze
+	// NS: the same TCP counters for every other network namespace (pods),
+	// read from /proc/<pid>/net of one process in each. TCP/TCPExt above
+	// stay the agent's own netns.
+	NS []NSCounters `json:"netns,omitempty"`
 }
+
+type NSCounters struct {
+	Inode  uint32            `json:"inode"`
+	Owner  string            `json:"owner"` // comm of the lowest-pid process in it
+	PID    uint32            `json:"pid"`
+	TCP    map[string]uint64 `json:"tcp"`
+	TCPExt map[string]uint64 `json:"tcpext"`
+}
+
+// nsTCPKeys / nsExtKeys: the per-netns subset the indicators use.
+var nsTCPKeys = set("RetransSegs", "OutSegs", "CurrEstab", "AttemptFails", "EstabResets")
+var nsExtKeys = set("ListenOverflows", "ListenDrops", "TCPTimeouts", "TCPSynRetrans", "TCPAbortOnTimeout")
+
+var netnsSource func() []NetNSRef
+
+// SetNetNSSource tells the netstat component which namespaces exist (the
+// keyframe collector's last process table). Without it only the agent's
+// own netns is read.
+func SetNetNSSource(f func() []NetNSRef) { netnsSource = f }
 
 var tcpExtKeys = set("ListenOverflows", "ListenDrops", "TCPBacklogDrop", "TCPTimeouts", "TCPLossProbes", "TCPAbortOnMemory",
 	"TCPAbortOnTimeout", "TCPAbortOnData", "TCPAbortOnClose", "TCPMemoryPressures", "TCPSynRetrans", "TCPRcvQDrop", "TCPZeroWindowDrop",
@@ -329,6 +352,27 @@ func NetComponent() Component {
 					RxErrs: u64(fs[2]), RxDrop: u64(fs[3]), TxBytes: u64(fs[8]), TxPackets: u64(fs[9]), TxErrs: u64(fs[10]), TxDrop: u64(fs[11])})
 			}
 		}
+		if netnsSource != nil {
+			self := SelfNetNS()
+			for _, r := range netnsSource() {
+				if r.Inode == self {
+					continue
+				}
+				path, pid, ok := procPath(r)
+				if !ok {
+					continue
+				}
+				nb, err := f.read(path + "/net/snmp")
+				if err != nil {
+					continue
+				}
+				c := NSCounters{Inode: r.Inode, Owner: r.Comm, PID: pid, TCP: snmpTable(nb, "Tcp", nsTCPKeys)}
+				if nb, err = f.read(path + "/net/netstat"); err == nil {
+					c.TCPExt = snmpTable(nb, "TcpExt", nsExtKeys)
+				}
+				s.NS = append(s.NS, c)
+			}
+		}
 		if b, err = f.read("/proc/net/softnet_stat"); err == nil {
 			for _, line := range bytes.Split(b, []byte("\n")) {
 				fs := bytes.Fields(line)
@@ -348,6 +392,7 @@ func NetComponent() Component {
 
 type CgroupStat struct {
 	Path           string `json:"path"`
+	ID             uint64 `json:"id,omitempty"` // kernfs id (directory inode): joins with Process.CgroupID
 	CPUUsageUs     uint64 `json:"cpu_usage_usec"`
 	NrPeriods      uint64 `json:"nr_periods"`
 	NrThrottled    uint64 `json:"nr_throttled"`
@@ -413,6 +458,10 @@ func CgroupComponentLevel(root string, maxDepth int, level string) Component {
 		var walk func(dir, rel string, depth int)
 		walk = func(dir, rel string, depth int) {
 			c := CgroupStat{Path: "/" + rel}
+			var st unix.Stat_t
+			if unix.Stat(dir, &st) == nil {
+				c.ID = st.Ino
+			}
 			if b, err := f.read(dir + "/cpu.stat"); err == nil {
 				m := map[string]uint64{}
 				kvLines(b, nil, m)
@@ -634,13 +683,17 @@ type FSStat struct {
 	Mount       string  `json:"mount"`
 	Type        string  `json:"type"`
 	Dev         string  `json:"dev"` // major:minor
+	DevName     string  `json:"dev_name,omitempty"` // kernel name (sda1, dm-0): what kernel log lines name
 	SizeBytes   uint64  `json:"size_bytes"`
 	AvailBytes  uint64  `json:"avail_bytes"` // available to unprivileged users
 	UsedPct     float64 `json:"used_pct"`    // used / (used + avail), as df
 	Inodes      uint64  `json:"inodes,omitempty"`
 	InodesFree  uint64  `json:"inodes_free,omitempty"`
 	InodesPct   float64 `json:"inodes_used_pct,omitempty"`
-	ReadOnly    bool    `json:"read_only,omitempty"` // superblock read-only (e.g. ext4 errors=remount-ro after an I/O error)
+	// superblock read-only. Note: since Linux 6.5 ext4's errors=remount-ro
+	// no longer sets SB_RDONLY (measured: mountinfo stays "rw" for 20 s after
+	// "Remounting filesystem read-only"), so for ext4 only the kernel log shows it.
+	ReadOnly bool `json:"read_only,omitempty"`
 }
 
 // diskFS: filesystems that live on a block device. Virtual (proc, sysfs,
@@ -695,6 +748,9 @@ func FSComponent() Component {
 			used := (st.Blocks - st.Bfree) * bs
 			avail := st.Bavail * bs
 			r := FSStat{Mount: x.mount, Type: x.typ, Dev: dev, SizeBytes: st.Blocks * bs, AvailBytes: avail, ReadOnly: x.ro}
+			if l, err := os.Readlink("/sys/dev/block/" + dev); err == nil {
+				r.DevName = filepath.Base(l)
+			}
 			if used+avail > 0 {
 				r.UsedPct = round3(100 * float64(used) / float64(used+avail))
 			}

@@ -1,0 +1,24 @@
+== per scenario (each rep): detection, then identification
+scenario           detected   trigger           latency  top candidate                      expected               rank verdict
+disk_full          auto       state_fs_full      +3.86s  disk_full (supported)              disk_full                 1 supported
+disk_full          auto       state_fs_full      +3.88s  disk_full (supported)              disk_full                 1 supported
+noisy_neighbor     auto       cpu_psi            +4.89s  cpu_contention (supported)         cpu_contention            1 supported
+noisy_neighbor     auto       cpu_saturation     +4.86s  cpu_contention (supported)         cpu_contention            1 supported
+fsync_storm        MISSED     manual                  -  io_stall (supported)               disk_saturation           2 weak
+fsync_storm        MISSED     manual                  -  io_stall (supported)               disk_saturation           2 weak
+fd_leak            auto       state_fd_limit     +9.88s  fd_exhaustion (supported)          fd_exhaustion             1 supported
+fd_leak            auto       state_fd_limit     +9.86s  fd_exhaustion (supported)          fd_exhaustion             1 supported
+upstream_timeout   auto       state_syn_sent     +3.88s  upstream_unreachable (supported)   upstream_unreachable      1 supported
+upstream_timeout   auto       state_syn_sent     +3.86s  upstream_unreachable (supported)   upstream_unreachable      1 supported
+memory_leak        MISSED     manual                  -  memory_leak (supported)            memory_leak               1 supported
+memory_leak        MISSED     manual                  -  memory_leak (supported)            memory_leak               1 supported
+
+== totals over fault runs
+detected automatically         8/12
+expected cause ranked first    10/12   (of which 'supported': 10)
+runs with another cause also 'supported'  2/12
+detection latency (auto)       median 4.86 s, max 9.88 s
+false triggers during baselines 0 (over 12 baselines of the run)
+culprit named by the expected cause  8/10
+automatic triggers by rule     {'state_fs_full': 2, 'cpu_psi': 1, 'cpu_saturation': 1, 'state_fd_limit': 2, 'state_syn_sent': 2}
+not detected in at least one rep: fsync_storm, memory_leak

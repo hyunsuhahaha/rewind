@@ -209,12 +209,19 @@ func stateCandidates(sv *stateView, nodeMemPSIRose bool) []Candidate {
 			if path := topName(p); path != "" {
 				c.Entities = append(c.Entities, cgEntity(path, "at_pids_limit", p))
 			}
-			if n, ok := sv.get("process.process_count"); ok && n.Fired {
+			// pids.max counts threads too: either table can show the growth
+			// (thread counts added after experiment N2, thread_leak)
+			for _, k := range []string{"process.process_count", "process.thread_count"} {
+				n, ok := sv.get(k)
+				if !ok || !n.Fired {
+					continue
+				}
 				c.Score += 2
 				c.Supporting = append(c.Supporting, f(n))
 				if name := topName(n); name != "" {
 					c.Entities = append(c.Entities, Entity{Kind: "process_name", Key: "comm:" + name, Label: name, Values: map[string]any{"role": "most_numerous", "count": n.Top[0].Value}})
 				}
+				break
 			}
 		}
 		c.NextSteps = []string{"find what spawns the processes (parent of the most numerous name); a fork loop or a thread-per-request server under load are typical"}
@@ -417,6 +424,10 @@ func stateCandidates(sv *stateView, nodeMemPSIRose bool) []Candidate {
 			c.Score += 2
 			c.Supporting = append(c.Supporting, Evidence{Kind: "fact", Text: "kernel log: " + trunc(k.Detail, 300), Ref: "state keyframes kmsg"},
 				inf("the block layer or the filesystem reported failed I/O: applications see EIO"))
+		for _, t := range k.Top { // device named by the log, joined to its mount (fs component)
+				c.Entities = append(c.Entities, Entity{Kind: "filesystem", Key: "fs:" + t.Name, Label: t.Name, Values: map[string]any{"role": "io_errors", "records": t.Value}})
+			}
+			c.Contradicting = append(c.Contradicting, inf("only the kernel log reports it: on ext4 since Linux 6.5 an error remount does not change the mount flags, so no second source can confirm the read-only state"))
 		}
 		if ro, ok := sv.get("fs.read_only_count"); ok && ro.Fired {
 			c.Score += 2
@@ -452,7 +463,12 @@ func stateCandidates(sv *stateView, nodeMemPSIRose bool) []Candidate {
 				c.Score++
 				c.Supporting = append(c.Supporting, inf("no disk became busy at the same time: the requests are not being served at all, rather than served slowly"))
 			} else {
-				c.Contradicting = append(c.Contradicting, f(u), inf("a disk was busy: this may be saturation rather than a stall"))
+				// a busy device is completing requests: blocked threads are then
+				// queued behind a saturated device, not stuck on a dead one.
+				// Scored (-2) after experiment N (fsync_storm), where the text
+				// alone left io_stall first; see docs/investigation.md.
+				c.Score -= 2
+				c.Contradicting = append(c.Contradicting, f(u), inf("a disk was busy: requests are being completed, so this is saturation rather than a stall"))
 			}
 			for _, t := range d.Top {
 				c.Entities = append(c.Entities, Entity{Kind: "process", Key: "dstate:" + t.Name, Label: t.Name, Values: map[string]any{"role": "blocked", "threads": t.Value}})

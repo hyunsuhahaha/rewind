@@ -138,4 +138,124 @@ v1은 앞의 두 가지만 써서 CPU·디스크·TCP 세 후보만 판정했다
 - dns_timeout: UDP 소켓 상태와 payload를 수집하지 않으므로 판정 불가가 정답. 잘못된 원인이 supported가 되는지 확인하는 대조군
 - disk_throttled: 장치 자체는 한가하고 cgroup에서 대기. 기존 후보 중 가장 가까운 disk_saturation을 기대값으로 고정
 
+## 결과: 첫 실행 (사전 등록 규칙 그대로)
+
+원본: `results/m2_state_triggers/`, `results/n_operational/`, `results/n2_catalog/`
+
+| 실험 | 내용 | 자동 탐지 | 원인 1위 | 대조군 |
+|---|---|---|---|---|
+| M2 | M의 10종, 상태 규칙 트리거 추가 후 | **20/20** (M: 10/20) | 18/20 | 무장애 0/2 트리거, unknown |
+| N | 운영형 6종 | 8/12 | 10/12 | — |
+| N2 | 카탈로그 9종 | **16/16** | **16/16** (supported 8) | 무장애·DNS 모두 0/2 트리거, unknown |
+
+- 기준선 구간 오탐: 0 (M2 22회, N 12회, N2 20회)
+- N·N2 첫 실행 중 8종은 **무효**: 하네스 `incg`가 백그라운드 subshell로 heredoc 스크립트를 넘기는 구조. job control이 꺼진 bash는 백그라운드 명령의 stdin을 /dev/null로 대체 → 파이썬 장애 스크립트가 빈 입력으로 즉시 종료, 장애 미주입. 무효 행은 `results.invalid-harness.jsonl`에 사유와 함께 보관, 하네스 수정 후 재실행 결과로 대체
+- 위 N2 수치는 재실행 포함
+
+첫 실행에서 드러난 문제와 변경 (모두 **데이터를 본 뒤의 변경**)
+
+| 문제 | 데이터 | 변경 |
+|---|---|---|
+| listen 넘침에서 upstream_unreachable 1위 (M2 2/2) | 버려진 SYN의 클라이언트가 SYN_SENT 85개로 쌓임, 대상은 넘친 로컬 listener 포트 | SYN_SENT 대상이 넘친 로컬 listener이면 upstream_unreachable 1차 근거 −2 (재전송과 같은 규칙) |
+| fsync 폭주에서 io_stall 1위 (N 2/2) | 디스크 사용률 94.7%인데 "디스크가 바쁘면 반대 증거"가 설명 문구로만 붙고 점수 미반영. 사전 등록 규칙의 구현 누락 | 디스크가 바쁘면 io_stall −2 |
+| fsync 폭주 미탐지, disk_saturation weak | PSI io 15.9%, 큐 1.95: 동기 쓰기는 큐가 짧음. diskstats 사용률 94.7% | diskstats 사용률을 disk_saturation의 독립 근거로 추가 (+2, PSI 상승·큐 정상일 때). 상태 규칙 `state_disk_busy` (≥90%, 연속 3) |
+| noisy neighbor의 범인 cgroup 미표시 (2/2) | 기본 cgroup 백엔드(BPF iterator)는 CPU 사용량을 읽지 않음 → cgroup별 CPU 귀속이 기본 설정에서 한 번도 동작한 적 없음 | 키프레임의 프로세스별 cpu_ns 차이를 cgroup_id로 합산. 추가 수집 없음 |
+| thread_leak weak (2/2) | pids.max를 채운 건 스레드. 두 번째 근거가 프로세스 수뿐 | 스레드 수 지표 `process.thread_count` 추가, 프로세스 수와 같은 자격의 두 번째 근거 |
+| memory_leak 미탐지 (2/2) | RSS를 보는 상태 규칙 없음 | `state_rss_growth` (2분 내 256 MB, 증가 추세, 연속 3) |
+
+## 결과: 최종 엔진 검증 (전체 26종 × 2회)
+
+원본: `results/v_full/` (진행 경위 `NOTES.txt`)
+
+- 장애 24종 × 2회 = 48회, 대조군 2종 × 2회
+- 자동 탐지 **46/48**, 원인 1위 **47/48** (supported 39), 원인 대상(프로세스·cgroup·마운트·목적지) 특정 **24/24**
+- 탐지 지연: 중앙값 4.92 s, 최대 9.88 s
+- 메모리 누수 수정 반영 시 (`v_memory_leak_fix` 포함): 자동 탐지 48/48, 최대 지연 11.9 s
+- 집계 기준: 자동 탐지 여부는 번들에 기록된 트리거 종류로 판정. 드라이버의 12초 대기 안에 번들 저장이 끝나지 않은 경우(+11.9 s 발동)를 "manual"로 잘못 분류하던 문제 수정. 기존 실험 수치 변화 없음
+- 오탐: 기준선 구간 0/52, 대조군 자동 트리거 0/4, 대조군에서 supported 원인 0
+- 진행 중 사건: WSL VM 재시작으로 2회차 일부 중단 → 이어서 실행. 재시작 직후 cgroup 컨트롤러 일괄 활성화가 EINVAL로 거부된 3건은 무효 처리 후 재실행 (하네스가 컨트롤러를 하나씩 켜고 확인하도록 수정)
+
+| 남은 미흡 | 횟수 | 원인 | 처리 |
+|---|---|---|---|
+| memory_leak 미탐지 | 2/2 | 누수 프로세스가 장애와 함께 시작. 검출기는 창의 가장 오래된 시점과만 비교 → 그때 없던 프로세스의 증가를 0으로 계산 (사후 분석은 640 MB로 정상 계산) | 처음 관측 시점의 RSS를 기준으로 변경, 단위 테스트 추가. 별도 검증 `results/v_memory_leak_fix/`: 자동 탐지 2/2 (+11.9 s), 원인·프로세스 특정 2/2, 대조군 트리거 0/2 |
+| disk_throttled에서 io_stall 1위 | 1/2 | io.max로 cgroup 안에서 지연 → 장치는 한가하고 D state 스레드 증가. 장치 관점에서는 멈춤과 구분 불가 | 미변경. io.max 값을 수집하지 않는 한 구분 근거 없음. 한계로 기록 |
+| storage_error weak | 2/2 | Linux 6.5+ ext4는 오류 재마운트 시 SB_RDONLY 미설정 (실측: "Remounting filesystem read-only" 후 20초간 mountinfo `rw`) → 독립 근거가 커널 로그 하나 | 미변경 (정직한 weak). 로그의 장치명(dm-0)을 마운트와 연결해 대상 파일시스템 표시 |
+| bursty_throttle weak | 1/2 | 20 ms burst: 같은 cgroup의 CPU 압박이 임계값(30%) 미만 | 미변경 |
+| disk_saturation, dentry_bloat weak | 각 2/2 | 첫 실험부터 동일 (근거 하나) | 미변경 |
+
+## 결과: K3 상태 규칙 평가 비용
+
+원본: `results/k3_state_rule_cost/` (`experiments/k3_state_rule_cost.sh`)
+
+| 조건 | 키프레임당 상태 규칙 평가 | 2초 주기 환산 |
+|---|---|---|
+| 프로세스 29개 | 평균 1.50 ms, 최대 2.97 ms | 0.00075 코어 |
+| 프로세스 5,024개 | 평균 2.53 ms, 최대 5.27 ms | 0.00127 코어 |
+
+- 참고: 같은 조건의 task iterator 1회 0.22 ms / 9.96 ms, fs 컴포넌트 0.29 ms
+
+## 실험 P: 파드 네트워크 namespace 안의 장애
+
+외부 리뷰 지적: 소켓 iterator와 `/proc/net/{snmp,netstat}`는 읽는 프로세스의 netns만 보여 줌. L–N의 소켓 시나리오는 모두 에이전트와 같은 host netns에서 실행되어 이 문제가 드러나지 않았음.
+
+코드 확인 결과와 추가로 찾은 경로
+
+- `iter/tcp`, `/proc/net/*`: 에이전트 netns만 (리뷰 지적 그대로)
+- 샘플러의 재전송 비율(`internal/sysinfo`의 `/proc/net/snmp`): 같은 문제. 리뷰에 없던 경로. 파드 TCP 손실이 weak가 된 원인
+- 재전송 tracepoint, `inet_sock_set_state`: 전역이라 영향 없음
+
+변경
+
+- task iterator가 프로세스별 netns inode 기록 → netns마다 대표 프로세스 1개
+- 소켓: setns 후 그 netns에서 tcp iterator 열기. 실패하면 `/proc/<pid>/net/tcp{,6}`
+- 카운터: `/proc/<pid>/net/{snmp,netstat}`를 netns별로 읽고, netns별 차이를 합산 (파드가 사라져도 음수 없음)
+- 소켓 ID에 netns 포함 (두 파드의 `127.0.0.1:8080` 충돌 방지), 지표 라벨에 `in netns of <프로세스>` (Kubernetes의 `pause`는 이름에서 제외)
+- 비교용 `--keyframe-host-netns-only` (수정 전 동작)
+
+권한 실측 (`setpriv`, 파드 대신 root 프로세스가 든 netns)
+
+| 에이전트 권한 | `/proc/<pid>/ns/net` stat | setns | `/proc/<pid>/net/tcp`, `snmp` |
+|---|---|---|---|
+| 차트 그대로 (BPF, PERFMON, SYS_RESOURCE) | EACCES | 실패 | 읽힘 |
+| + SYS_PTRACE | 가능 | EPERM | 읽힘 |
+| + SYS_PTRACE + SYS_ADMIN | 가능 | 성공 | 읽힘 |
+
+- 결정: 차트에 권한 추가 없음. procfs 경로로 동작. ns stat이 막히면 pid 재사용 확인은 comm 비교
+- 대가: procfs의 listen 소켓 tx_queue는 0 → 파드의 `socket.listen_queue_full` 불가. `ListenOverflows` 카운터는 동작
+- WSL2 실측: BPF tgid(71047)와 에이전트 `/proc`의 pid(3236)가 다름 (배포판이 중첩 pid namespace) → host pid와 innermost pid를 모두 시도
+
+시나리오 (`experiments/lib/scenarios.sh`, `PODS`): 파드형 샌드박스 = 자체 netns + veth + 자체 cgroup + 가장 낮은 pid의 `pause` + 워크로드
+
+- `pod_close_wait_leak`, `pod_listen_overflow`: L의 같은 장애를 파드 안에서
+- `pod_tcp_loss`: 파드 → host 서비스, 파드 인터페이스에서 손실 15% (재전송은 파드 netns에만 집계)
+- `pod_port_exhaustion`: keep-alive 없는 파드 클라이언트 → 같은 노드의 다른 파드 (직접 veth)
+- `pod_no_fault`: 대조군
+
+결과 (각 2회, 원본 `results/p_pod_netns*`)
+
+| 모드 | 자동 탐지 | 원인 1위 | 원인 대상 특정 | 기준선 오탐 | 대조군 |
+|---|---|---|---|---|---|
+| 수정 전 (`--keyframe-host-netns-only`) | 4/8 | 2/8 (supported 0) | 2/8 | 0/10 | 트리거 0/2 |
+| 수정 후, root (setns) | **8/8** | 4/8 (supported 4) | 6/8 | 0/10 | 트리거 0/2 |
+| 수정 후, 차트 권한 (procfs) | **8/8** | 4/8 (supported 4) | 4/8 | 0/10 | 트리거 0/2 |
+
+| 시나리오 | 수정 전 | 수정 후 (root / 차트 권한) |
+|---|---|---|
+| CLOSE_WAIT 누수 | 미탐지 2/2 | socket_leak supported 1위, "local port 8080 in netns of podapp" 2/2 |
+| listen 넘침 | tcp_loss weak 1위, 정답 후보 not_supported | 탐지 2/2, 정답 2위(root)·3위(차트 권한) |
+| TCP 손실 | 1위 weak (재전송 비율 0%) | 1위 supported 2/2 |
+| 포트 고갈 | 미탐지 2/2 | 탐지 2/2, 1위 socket_leak (오답) |
+
+남은 오답 (미수정, 그대로 기록)
+
+- listen 넘침: "넘친 listener 대상 재전송은 손실이 아님" 규칙을 포트+netns 비교로 바꾼 뒤, netns 정보가 없는 재전송 이벤트 대상(`127.0.0.1:8080`)과 매칭 실패. 이벤트 쪽에 netns가 없으면 포트만 비교하는 것이 다음 수정 후보 (재검증 필요)
+- 포트 고갈: 서버 쪽 netns도 이제 보임 → 하네스 서버(연결당 스레드)의 CLOSE_WAIT 누적과 listen 넘침이 먼저 잡힘. 스모크 확인: 같은 장애에서 클라이언트 TIME_WAIT 27,122개(포트 범위 28,232) 실측. N2의 포트 고갈 정답은 서버가 다른 netns에 있어 안 보였던 덕분일 가능성
+
+진행 중 데이터를 본 뒤의 변경 (본 실행 전 스모크에서)
+
+- 라벨 접미사 때문에 listener 포트 파싱이 깨짐 → 포트와 netns를 따로 파싱
+- host netns 판정: 전역 PID 1의 netns 기준이 WSL에서 어긋남 → 에이전트 자신의 netns 소켓은 netns 0
+- 포트 고갈 하네스: 서버를 에이전트 netns에 둔 두 구성(스레드, asyncio)이 accept를 못 따라감(서버 CLOSE_WAIT 4,083 = accept 큐 가득) → 서버를 별도 netns로
+- 차트 권한에서 netns 전부 skip → comm 확인 경로 추가
+
 <!-- results appended below -->

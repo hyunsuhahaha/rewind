@@ -1,0 +1,38 @@
+[03:59:29] node: 12 cpus, kernel 6.6.87.2-microsoft-standard-WSL2; baseline 30s, detect window 12s, reps 2, shipped defaults
+[03:59:29] == fd_leak rep 1
+   manual manual          +12.4s  top=cpu_contention(not_supported)  expected rank=None not_supported  culprit_named=False  entities=['containerd', 'k3s', 'dockerd', 'kworker/0:0']
+[04:00:23] == disk_full rep 1
+   auto   state_fs_full   +3.86s  top=disk_full(supported)  expected rank=1 supported  culprit_named=True  entities=['/var/tmp/rewind-m/rewind-full (ext4, 0 KiB free)']
+[04:01:10] == upstream_timeout rep 1
+   manual manual          +12.39s  top=cpu_contention(not_supported)  expected rank=None not_supported  culprit_named=False  entities=['kworker/6:2', 'dockerd', 'containerd', 'ksoftirqd/9']
+[04:02:04] == memory_leak rep 1
+   manual manual          +12.32s  top=cpu_contention(not_supported)  expected rank=None not_supported  culprit_named=False  entities=['argocd-server', 'argocd-applicat', 'kworker/6:2', 'runc']
+[04:02:58] == noisy_neighbor rep 1
+   auto   cpu_psi         +4.89s  top=cpu_contention(supported)  expected rank=1 supported  culprit_named=False  entities=['stress-ng-cpu', 'stress-ng-cpu', 'stress-ng-cpu', 'stress-ng-cpu']
+[04:03:46] == fsync_storm rep 1
+   manual manual          +12.41s  top=io_stall(supported)  expected rank=2 weak  culprit_named=None  entities=['fio', 'rewind']
+[04:04:40] == fd_leak rep 2
+   manual manual          +12.29s  top=cpu_contention(not_supported)  expected rank=None not_supported  culprit_named=False  entities=['dockerd', 'containerd', 'k3s', 'kworker/10:2']
+[04:05:35] == disk_full rep 2
+   auto   state_fs_full   +3.88s  top=disk_full(supported)  expected rank=1 supported  culprit_named=True  entities=['/var/tmp/rewind-m/rewind-full (ext4, 0 KiB free)']
+[04:06:21] == upstream_timeout rep 2
+   manual manual          +12.36s  top=cpu_contention(not_supported)  expected rank=None not_supported  culprit_named=False  entities=['kworker/1:12', 'dockerd', 'kworker/7:0', 'k3s']
+[04:07:16] == memory_leak rep 2
+   manual manual          +12.3s  top=cpu_contention(not_supported)  expected rank=None not_supported  culprit_named=False  entities=['kworker/0:25', 'dockerd', 'ksoftirqd/3', 'kworker/8:2']
+[04:08:10] == noisy_neighbor rep 2
+   auto   cpu_saturation  +4.86s  top=cpu_contention(supported)  expected rank=1 supported  culprit_named=False  entities=['stress-ng-cpu', 'stress-ng-cpu', 'stress-ng-cpu', 'stress-ng-cpu']
+[04:08:56] == fsync_storm rep 2
+   manual manual          +12.31s  top=io_stall(supported)  expected rank=2 weak  culprit_named=None  entities=['fio', 'rewind']
+[04:28:03] node: 12 cpus, kernel 6.6.87.2-microsoft-standard-WSL2; baseline 30s, detect window 12s, reps 2, shipped defaults
+[04:28:03] == fd_leak rep 1
+   auto   state_fd_limit  +9.88s  top=fd_exhaustion(supported)  expected rank=1 supported  culprit_named=True  entities=['fdleak (pid 101506, 1024/1024 fds)']
+[04:28:55] == upstream_timeout rep 1
+   auto   state_syn_sent  +3.88s  top=upstream_unreachable(supported)  expected rank=1 supported  culprit_named=True  entities=['remote 10.204.0.2:5432']
+[04:29:41] == memory_leak rep 1
+   manual manual          +12.18s  top=memory_leak(supported)  expected rank=1 supported  culprit_named=True  entities=['memleak (pid 102017)']
+[04:30:36] == fd_leak rep 2
+   auto   state_fd_limit  +9.86s  top=fd_exhaustion(supported)  expected rank=1 supported  culprit_named=True  entities=['fdleak (pid 102279, 1024/1024 fds)']
+[04:31:28] == upstream_timeout rep 2
+   auto   state_syn_sent  +3.86s  top=upstream_unreachable(supported)  expected rank=1 supported  culprit_named=True  entities=['remote 10.204.0.2:5432']
+[04:32:14] == memory_leak rep 2
+   manual manual          +12.38s  top=memory_leak(supported)  expected rank=1 supported  culprit_named=True  entities=['memleak (pid 102783)']

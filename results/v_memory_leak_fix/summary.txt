@@ -1,0 +1,17 @@
+== per scenario (each rep): detection, then identification
+scenario           detected   trigger           latency  top candidate                      expected               rank verdict
+memory_leak        auto       state_rss_growth  +11.92s  memory_leak (supported)            memory_leak               1 supported
+memory_leak        auto       state_rss_growth  +11.87s  memory_leak (supported)            memory_leak               1 supported
+no_fault           MISSED     manual                  -  cpu_contention (not_supported)     (none)                    - -
+no_fault           MISSED     manual                  -  cpu_contention (not_supported)     (none)                    - -
+
+== totals over fault runs
+detected automatically         2/2
+expected cause ranked first    2/2   (of which 'supported': 2)
+runs with another cause also 'supported'  0/2
+detection latency (auto)       median 11.92 s, max 11.92 s
+false triggers during baselines 0 (over 4 baselines of the run)
+no_fault (control): auto triggers 0/2, verdicts ['unknown', 'unknown'], top ['cpu_contention/not_supported', 'cpu_contention/not_supported'], supported causes [[], []]
+culprit named by the expected cause  2/2
+automatic triggers by rule     {'state_rss_growth': 2}
+not detected in at least one rep: -

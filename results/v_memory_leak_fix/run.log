@@ -1,0 +1,9 @@
+[12:26:35] node: 12 cpus, kernel 6.6.87.2-microsoft-standard-WSL2; baseline 30s, detect window 12s, reps 2, shipped defaults
+[12:26:35] == memory_leak rep 1
+   manual state_rss_growth +11.92s  top=memory_leak(supported)  expected rank=1 supported  culprit_named=True  entities=['memleak (pid 4524)']
+[12:27:29] == no_fault rep 1
+   manual manual          +12.24s  top=cpu_contention(not_supported)  expected rank=None None  culprit_named=None  entities=['prometheus', 'kworker/2:0', 'kworker/8:1', 'ksoftirqd/7']
+[12:28:24] == memory_leak rep 2
+   auto   state_rss_growth +11.87s  top=memory_leak(supported)  expected rank=1 supported  culprit_named=True  entities=['memleak (pid 5096)']
+[12:29:18] == no_fault rep 2
+   manual manual          +12.28s  top=cpu_contention(not_supported)  expected rank=None None  culprit_named=None  entities=['k3s', 'dockerd', 'kworker/9:0', 'initd']

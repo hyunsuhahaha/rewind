@@ -148,7 +148,7 @@ func (c *CgroupIter) Cgroups() ([]CgroupStat, error) {
 		if pl >= 1<<22 { // PIDS_MAX ("max")
 			pl = 0
 		}
-		out = append(out, CgroupStat{Path: p, NrPeriods: r.NrPeriods, NrThrottled: r.NrThrottled, ThrottledUs: r.ThrottledNs / 1000,
+		out = append(out, CgroupStat{Path: p, ID: r.ID, NrPeriods: r.NrPeriods, NrThrottled: r.NrThrottled, ThrottledUs: r.ThrottledNs / 1000,
 			MemCurrent: r.MemUsagePg * page, MemMaxEvents: r.MemMaxEv, MemHighEvents: r.MemHighEv, OOM: r.OOM, OOMKill: r.OOMKill,
 			PidsCurrent: r.PidsCurrent, PidsMax: pl, CPUPressureUs: r.PsiCPU / 1000, MemPressureUs: r.PsiMem / 1000, IOPressureUs: r.PsiIO / 1000})
 	}

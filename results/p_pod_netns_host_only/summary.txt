@@ -1,0 +1,23 @@
+== per scenario (each rep): detection, then identification
+scenario           detected   trigger           latency  top candidate                      expected               rank verdict
+pod_no_fault       MISSED     manual                  -  cpu_contention (not_supported)     (none)                    - -
+pod_no_fault       MISSED     manual                  -  cpu_contention (not_supported)     (none)                    - -
+pod_close_wait_leak MISSED     manual                  -  cpu_contention (not_supported)     socket_leak               - not_supported
+pod_close_wait_leak MISSED     manual                  -  cpu_contention (not_supported)     socket_leak               - not_supported
+pod_listen_overflow auto       tcp_retransmit     +4.47s  tcp_loss (weak)                    listen_overflow           - not_supported
+pod_listen_overflow auto       tcp_retransmit     +4.46s  tcp_loss (weak)                    listen_overflow           - not_supported
+pod_tcp_loss       auto       tcp_retransmit    +11.98s  tcp_loss (weak)                    tcp_loss                  1 weak
+pod_tcp_loss       auto       tcp_retransmit     +8.96s  tcp_loss (weak)                    tcp_loss                  1 weak
+pod_port_exhaustion MISSED     manual                  -  disk_saturation (not_supported)    port_exhaustion           - not_supported
+pod_port_exhaustion MISSED     manual                  -  cpu_contention (not_supported)     port_exhaustion           - not_supported
+
+== totals over fault runs
+detected automatically         4/8
+expected cause ranked first    2/8   (of which 'supported': 0)
+runs with another cause also 'supported'  0/8
+detection latency (auto)       median 8.96 s, max 11.98 s
+false triggers during baselines 0 (over 10 baselines of the run)
+pod_no_fault (control): auto triggers 0/2, verdicts ['unknown', 'unknown'], top ['cpu_contention/not_supported', 'cpu_contention/not_supported'], supported causes [[], []]
+culprit named by the expected cause  2/8
+automatic triggers by rule     {'tcp_retransmit': 4}
+not detected in at least one rep: pod_close_wait_leak, pod_port_exhaustion

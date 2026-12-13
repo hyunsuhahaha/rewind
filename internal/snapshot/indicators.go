@@ -173,7 +173,12 @@ var (
 	// thousand. 10,000 = about a third of the range.
 	iTimeWait = def("socket", "time_wait", "sockets", 10000, 2, 2000)
 	// read-only filesystems that were writable at baseline (emergency remount)
-	iFSRO = def("fs", "read_only_count", "filesystems", 1, 1, 1)
+	iFSRO     = def("fs", "read_only_count", "filesystems", 1, 1, 1)
+	iFSDevMap = "fs._devices"
+
+	// Added after experiment N2 (thread_leak: threads, not processes, filled
+	// pids.max, so the process count never moved). Same spec as process_count.
+	iThreads = def("process", "thread_count", "threads", 0, 1.2, 200)
 )
 
 func comp[T any](k *Keyframe, name string) (T, bool) {
@@ -214,6 +219,7 @@ func gauges(k *Keyframe, t tops) map[string]float64 {
 	}
 	if fs, ok := comp[[]FSStat](k, "fs"); ok {
 		var used, ino, ro float64
+		devMount := map[string]string{}
 		ub, ib, rb := map[string]float64{}, map[string]float64{}, map[string]float64{}
 		for _, f := range fs {
 			if f.ReadOnly {
@@ -223,10 +229,23 @@ func gauges(k *Keyframe, t tops) map[string]float64 {
 			used, ino = math.Max(used, f.UsedPct), math.Max(ino, f.InodesPct)
 			if t != nil {
 				ub[fmt.Sprintf("%s (%s, %s free)", f.Mount, f.Type, humanBytes(f.AvailBytes))] = f.UsedPct
+				if f.DevName != "" {
+					devMount[f.DevName] = f.Mount
+				}
 				ib[fmt.Sprintf("%s (%s, %d inodes free)", f.Mount, f.Type, f.InodesFree)] = f.InodesPct
 			}
 		}
 		g[iFSUsed], g[iFSInodes], g[iFSRO] = used, ino, ro
+		// not an indicator: kernel device name -> mount, so a kernel log line
+		// ("I/O error, dev dm-0") can be tied to the filesystem it hits
+		if t != nil {
+			var m []Contrib
+			for d, mnt := range devMount {
+				m = append(m, Contrib{Name: d + "=" + mnt})
+			}
+			sort.Slice(m, func(i, j int) bool { return m[i].Name < m[j].Name })
+			t.set(iFSDevMap, m)
+		}
 		t.set(iFSRO, topOf(rb, false, topN))
 		t.set(iFSUsed, topOf(ub, false, topN))
 		t.set(iFSInodes, topOf(ib, false, topN))
@@ -239,14 +258,23 @@ func gauges(k *Keyframe, t tops) map[string]float64 {
 		}
 	}
 	if len(k.Processes) > 0 {
-		var d, z float64
+		var d, z, th float64
+		var thBy map[string]float64
+		if t != nil {
+			thBy = map[string]float64{}
+		}
 		for _, p := range k.Processes {
 			d += float64(p.DThreads)
+			th += float64(p.Threads)
 			if p.State == "Z" {
 				z++
 			}
+			if thBy != nil {
+				thBy[p.Comm] += float64(p.Threads)
+			}
 		}
-		g[iDThreads], g[iZombies], g[iProcs] = d, z, float64(len(k.Processes))
+		g[iDThreads], g[iZombies], g[iProcs], g[iThreads] = d, z, float64(len(k.Processes)), th
+		t.set(iThreads, topOf(thBy, false, topN))
 		fdBy := map[string]float64{}
 		fdMax := 0.0
 		for _, p := range k.Processes {
@@ -278,18 +306,36 @@ func gauges(k *Keyframe, t tops) map[string]float64 {
 		if t != nil {
 			cwBy, srBy, fullBy, ssBy, twBy = map[string]float64{}, map[string]float64{}, map[string]float64{}, map[string]float64{}, map[string]float64{}
 		}
-		port := func(s Socket) string { return fmt.Sprintf("local port %d", s.SPort) }
+		// sockets of other namespaces (pods) are labelled with the
+		// namespace's owner, so "port 8080" names which pod's 8080.
+		// Unlabelled: the agent's own netns (NetNS 0) and the host's (the
+		// netns of init, when the agent runs in a pod of its own)
+		var hostNS uint32
+		owner := map[uint32]string{}
+		if t != nil {
+			hostNS = hostNetNS(k.Processes)
+			for _, r := range NetNamespaces(k.Processes) {
+				owner[r.Inode] = r.Comm
+			}
+		}
+		where := func(s Socket) string {
+			if s.NetNS == 0 || s.NetNS == hostNS || owner[s.NetNS] == "" {
+				return ""
+			}
+			return " in netns of " + owner[s.NetNS]
+		}
+		port := func(s Socket) string { return fmt.Sprintf("local port %d%s", s.SPort, where(s)) }
 		for _, s := range k.Sockets {
 			switch s.State {
 			case 2: // SYN_SENT: connect() waiting for the peer; the remote names the upstream
 				ss++
 				if t != nil {
-					ssBy[fmt.Sprintf("remote %s:%d", s.Dst, s.DPort)]++
+					ssBy[fmt.Sprintf("remote %s:%d%s", s.Dst, s.DPort, where(s))]++
 				}
 			case 6: // TIME_WAIT: the local side closed first; ports stay reserved for 60 s per destination
 				tw++
 				if t != nil {
-					twBy[fmt.Sprintf("remote %s:%d", s.Dst, s.DPort)]++
+					twBy[fmt.Sprintf("remote %s:%d%s", s.Dst, s.DPort, where(s))]++
 				}
 			case 8: // CLOSE_WAIT: the local side has not closed; the local port names the service
 				cw++
@@ -305,7 +351,7 @@ func gauges(k *Keyframe, t tops) map[string]float64 {
 				if s.SendQ > 0 && s.RecvQ >= s.SendQ {
 					full++
 					if t != nil {
-						fullBy[fmt.Sprintf("listener port %d (backlog %d)", s.SPort, s.SendQ)] = float64(s.RecvQ)
+						fullBy[fmt.Sprintf("listener port %d (backlog %d)%s", s.SPort, s.SendQ, where(s))] = float64(s.RecvQ)
 					}
 				}
 			}
@@ -395,9 +441,55 @@ func rates(a, b *Keyframe, t tops) map[string]float64 {
 	}
 	if na, ok := comp[NetState](a, "netstat"); ok {
 		if nb, ok := comp[NetState](b, "netstat"); ok {
-			r[iRetrans] = float64(nb.TCP["RetransSegs"]-na.TCP["RetransSegs"]) / dt
-			r[iTimeouts] = float64(nb.TCPExt["TCPTimeouts"]-na.TCPExt["TCPTimeouts"]) / dt
-			r[iListenOvf] = float64(nb.TCPExt["ListenOverflows"]-na.TCPExt["ListenOverflows"]) + float64(nb.TCPExt["ListenDrops"]-na.TCPExt["ListenDrops"])
+			// node total = the agent's netns + every other netns present in
+			// both keyframes; per-netns deltas, so a pod that disappears
+			// cannot make the total go backwards
+			retr := cdelta(na.TCP, nb.TCP, "RetransSegs")
+			tmo := cdelta(na.TCPExt, nb.TCPExt, "TCPTimeouts")
+			lo := cdelta(na.TCPExt, nb.TCPExt, "ListenOverflows") + cdelta(na.TCPExt, nb.TCPExt, "ListenDrops")
+			var loBy, retrBy map[string]float64
+			hostNS := hostNetNS(b.Processes)
+			if t != nil {
+				loBy, retrBy = map[string]float64{}, map[string]float64{}
+				if lo > 0 {
+					loBy["agent netns"] = lo
+				}
+				if retr > 0 {
+					retrBy["agent netns"] = retr / dt
+				}
+			}
+			prevNS := make(map[uint32]NSCounters, len(na.NS))
+			for _, c := range na.NS {
+				prevNS[c.Inode] = c
+			}
+			for _, c := range nb.NS {
+				p, ok := prevNS[c.Inode]
+				if !ok {
+					continue
+				}
+				dr := cdelta(p.TCP, c.TCP, "RetransSegs")
+				dl := cdelta(p.TCPExt, c.TCPExt, "ListenOverflows") + cdelta(p.TCPExt, c.TCPExt, "ListenDrops")
+				retr += dr
+				tmo += cdelta(p.TCPExt, c.TCPExt, "TCPTimeouts")
+				lo += dl
+				if t != nil {
+					label := fmt.Sprintf("netns of %s (pid %d)", c.Owner, c.PID)
+					if c.Inode == hostNS {
+						label = "host netns"
+					}
+					if dl > 0 {
+						loBy[label] += dl
+					}
+					if dr > 0 {
+						retrBy[label] += dr / dt
+					}
+				}
+			}
+			r[iRetrans] = retr / dt
+			r[iTimeouts] = tmo / dt
+			r[iListenOvf] = lo
+			t.set(iListenOvf, topOf(loBy, false, topN))
+			t.set(iRetrans, topOf(retrBy, false, topN))
 			r[iUDPErr] = float64(nb.UDP["RcvbufErrors"] - na.UDP["RcvbufErrors"])
 			var drop float64
 			for i := range nb.Softnet {
@@ -515,6 +607,40 @@ func rates(a, b *Keyframe, t tops) map[string]float64 {
 				}
 			}
 			t.set(iSockRetr, topOf(by, false, topN))
+		}
+	}
+	// CPU by cgroup from the process table when the cgroup backend has no
+	// usage counter (the BPF cgroup iterator reads no CPU usage: it would
+	// need an rstat flush). Each process's CPU delta between the two
+	// keyframes is charged to its leaf cgroup. Found after experiment N:
+	// noisy_neighbor named the processes but never the cgroup.
+	if t != nil && t[iCgCPUCores] == nil && len(a.Processes) > 0 && len(b.Processes) > 0 {
+		if cg, ok := comp[[]CgroupStat](b, "cgroup"); ok {
+			path := make(map[uint64]string, len(cg))
+			for _, c := range cg {
+				if c.ID != 0 {
+					path[c.ID] = c.Path
+				}
+			}
+			type key struct {
+				pid   uint32
+				start uint64
+			}
+			prev := make(map[key]uint64, len(a.Processes))
+			for _, p := range a.Processes {
+				prev[key{p.PID, p.StartNs}] = p.CPUNs
+			}
+			by := map[string]float64{}
+			for _, p := range b.Processes {
+				c0, ok := prev[key{p.PID, p.StartNs}]
+				if !ok || p.CPUNs <= c0 {
+					continue
+				}
+				if pth, ok := path[p.CgroupID]; ok {
+					by[pth] += float64(p.CPUNs-c0) / (dt * 1e9)
+				}
+			}
+			t.set(iCgCPUCores, topOf(by, false, topN))
 		}
 	}
 	return r
@@ -682,6 +808,19 @@ func Compare(kfs []*Keyframe, baseEnd uint64, at *Keyframe) []Indicator {
 	kb, _ := kmsgCount(base[1:])
 	cur[iKmsgErr] = kn
 	baseVals[iKmsgErr] = []float64{kb}
+	// tie kernel log lines to filesystems: "dev dm-0", "(dm-0)", "device dm-0"
+	if dm := top[iFSDevMap]; len(dm) > 0 && len(klines) > 0 {
+		hits := map[string]float64{}
+		for _, l := range klines {
+			for _, d := range dm {
+				dev, mnt, _ := strings.Cut(d.Name, "=")
+				if kmsgNamesDev(l, dev) {
+					hits[fmt.Sprintf("%s on %s", dev, mnt)]++
+				}
+			}
+		}
+		top[iKmsgErr] = topOf(hits, false, topN)
+	}
 
 	var out []Indicator
 	for key, v := range cur {
@@ -746,4 +885,36 @@ func (i Indicator) String() string {
 		f = "!"
 	}
 	return fmt.Sprintf("%s %s.%s = %.3g %s (baseline %.3g)", f, i.Component, i.Name, i.Value, i.Unit, i.Baseline)
+}
+
+// kmsgNamesDev: does a kernel log line name block device dev as a whole word
+// ("dev dm-0,", "(dm-0)", "device dm-0", "on dm-0")?
+func kmsgNamesDev(line, dev string) bool {
+	for i := strings.Index(line, dev); i >= 0; {
+		end := i + len(dev)
+		before := i == 0 || !isDevChar(line[i-1])
+		after := end == len(line) || !isDevChar(line[end])
+		if before && after {
+			return true
+		}
+		j := strings.Index(line[end:], dev)
+		if j < 0 {
+			break
+		}
+		i = end + j
+	}
+	return false
+}
+
+func isDevChar(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_'
+}
+
+// cdelta: counter increase b-a, 0 when the counter went backwards (reset,
+// namespace recreated) instead of wrapping around.
+func cdelta(a, b map[string]uint64, k string) float64 {
+	if b[k] < a[k] {
+		return 0
+	}
+	return float64(b[k] - a[k])
 }

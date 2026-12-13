@@ -1,0 +1,45 @@
+[03:42:00] node: 12 cpus, kernel 6.6.87.2-microsoft-standard-WSL2; baseline 30s, detect window 12s, reps 2, shipped defaults
+[03:42:00] == no_fault rep 1
+   manual manual          +12.28s  top=cpu_contention(not_supported)  expected rank=None None  culprit_named=None  entities=['ksoftirqd/0', 'dockerd', 'argocd-server', 'kworker/0:0']
+[03:42:54] == cpu_saturation rep 1
+   auto   cpu_psi         +4.91s  top=cpu_contention(supported)  expected rank=1 supported  culprit_named=None  entities=['stress-ng-cpu', 'stress-ng-cpu', 'stress-ng-cpu', 'stress-ng']
+[03:43:40] == cgroup_throttle rep 1
+   auto   cpu_psi         +4.88s  top=cgroup_cpu_throttling(supported)  expected rank=1 supported  culprit_named=None  entities=['/rewind-m/thr']
+[03:44:27] == memory_oom rep 1
+   auto   state_oom_kill  +1.85s  top=memory_oom(supported)  expected rank=1 supported  culprit_named=None  entities=['/rewind-m', 'stress-ng-vm', 'stress-ng-vm', 'stress-ng-vm']
+[03:45:11] == memory_pressure rep 1
+   auto   state_memory_pressure +5.88s  top=memory_pressure(supported)  expected rank=1 supported  culprit_named=None  entities=['/rewind-m']
+[03:45:59] == disk_saturation rep 1
+   auto   disk_queue      +3.87s  top=disk_saturation(weak)  expected rank=1 weak  culprit_named=None  entities=['8:96', 'fio', 'fio', 'fio']
+[03:46:47] == tcp_loss rep 1
+   auto   tcp_retransmit  +6.28s  top=tcp_loss(supported)  expected rank=1 supported  culprit_named=None  entities=['10.204.0.2:9500']
+[03:47:35] == close_wait_leak rep 1
+   auto   state_close_wait +5.92s  top=socket_leak(supported)  expected rank=1 supported  culprit_named=None  entities=['local port 45023']
+[03:48:24] == listen_overflow rep 1
+   auto   state_listen_overflow +1.92s  top=upstream_unreachable(supported)  expected rank=2 supported  culprit_named=None  entities=['remote 127.0.0.1:38883']
+[03:49:08] == fork_storm rep 1
+   auto   state_pids_limit +3.86s  top=pid_exhaustion(supported)  expected rank=1 supported  culprit_named=None  entities=['/rewind-m/pids', 'sleep']
+[03:49:54] == dentry_bloat rep 1
+   auto   state_slab_growth +5.86s  top=kernel_memory_growth(weak)  expected rank=1 weak  culprit_named=None  entities=[]
+[03:50:42] == no_fault rep 2
+   manual manual          +12.29s  top=cpu_contention(not_supported)  expected rank=None None  culprit_named=None  entities=['dockerd', 'k3s', 'kworker/2:1', 'testapp']
+[03:51:36] == cpu_saturation rep 2
+   auto   cpu_psi         +4.9s  top=cpu_contention(supported)  expected rank=1 supported  culprit_named=None  entities=['stress-ng-cpu', 'stress-ng-cpu', 'stress-ng-cpu', 'stress-ng-cpu']
+[03:52:23] == cgroup_throttle rep 2
+   auto   cpu_psi         +4.9s  top=cgroup_cpu_throttling(supported)  expected rank=1 supported  culprit_named=None  entities=['/rewind-m/thr']
+[03:53:09] == memory_oom rep 2
+   auto   state_oom_kill  +1.84s  top=memory_oom(supported)  expected rank=1 supported  culprit_named=None  entities=['/rewind-m', 'stress-ng-vm', 'stress-ng-vm', 'stress-ng-vm']
+[03:53:53] == memory_pressure rep 2
+   auto   state_memory_pressure +5.86s  top=memory_pressure(supported)  expected rank=1 supported  culprit_named=None  entities=['/rewind-m/memhigh']
+[03:54:41] == disk_saturation rep 2
+   auto   disk_queue      +3.86s  top=disk_saturation(weak)  expected rank=1 weak  culprit_named=None  entities=['8:96', 'fio', 'fio', 'fio']
+[03:55:29] == tcp_loss rep 2
+   auto   tcp_retransmit  +7.32s  top=tcp_loss(supported)  expected rank=1 supported  culprit_named=None  entities=['10.204.0.2:9500']
+[03:56:18] == close_wait_leak rep 2
+   auto   state_close_wait +5.85s  top=socket_leak(supported)  expected rank=1 supported  culprit_named=None  entities=['local port 41609']
+[03:57:06] == listen_overflow rep 2
+   auto   state_listen_overflow +1.88s  top=upstream_unreachable(supported)  expected rank=2 supported  culprit_named=None  entities=['remote 127.0.0.1:46349']
+[03:57:50] == fork_storm rep 2
+   auto   state_pids_limit +3.91s  top=pid_exhaustion(supported)  expected rank=1 supported  culprit_named=None  entities=['/rewind-m/pids', 'sleep']
+[03:58:37] == dentry_bloat rep 2
+   auto   state_slab_growth +5.88s  top=kernel_memory_growth(weak)  expected rank=1 weak  culprit_named=None  entities=[]

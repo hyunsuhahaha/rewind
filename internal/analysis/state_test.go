@@ -93,3 +93,28 @@ func TestRetransmitsToAnOverflowingListenerAreNotLoss(t *testing.T) {
 		t.Fatalf("loss toward an unrelated endpoint must stay: %+v", other[0])
 	}
 }
+
+func TestSynSentTowardAnOverflowingListenerIsNotAnUnreachableUpstream(t *testing.T) {
+	cs := []Candidate{
+		{ID: "upstream_unreachable", Score: 5, Entities: []Entity{{Label: "remote 127.0.0.1:38883"}}},
+		{ID: "listen_overflow", Score: 4, Entities: []Entity{{Label: "listener port 38883 (backlog 8)"}}},
+	}
+	explainRetransmitsByListenOverflow(cs)
+	if cs[0].Score != 3 {
+		t.Fatalf("upstream_unreachable should rank below listen_overflow: %+v", cs[0])
+	}
+}
+
+func TestListenerExplanationMatchesPortAndNetns(t *testing.T) {
+	lo := &Candidate{ID: "listen_overflow", Score: 4, Entities: []Entity{{Label: "listener port 8080 (backlog 8) in netns of podapp"}}}
+	same := &Candidate{ID: "upstream_unreachable", Score: 4, Entities: []Entity{{Label: "remote 127.0.0.1:8080 in netns of podapp"}}}
+	other := &Candidate{ID: "upstream_unreachable", Score: 4, Entities: []Entity{{Label: "remote 127.0.0.1:8080 in netns of billing"}}}
+	explainByListener(lo, same)
+	explainByListener(lo, other)
+	if same.Score != 2 {
+		t.Fatalf("SYN_SENT to the overflowing listener in the same pod: score %v, want 2", same.Score)
+	}
+	if other.Score != 4 {
+		t.Fatalf("SYN_SENT to port 8080 of another pod was explained away: score %v, want 4", other.Score)
+	}
+}

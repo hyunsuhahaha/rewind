@@ -36,6 +36,7 @@ type Live interface {
 	Samples(n int) []sampler.Sample
 	Status() capture.Status
 	ManualTrigger(note string) capture.ManualResult
+	NodeView() capture.NodeView
 }
 
 type Server struct {
@@ -55,6 +56,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/status", s.status)
 	mux.HandleFunc("POST /api/trigger", s.trigger)
+	mux.HandleFunc("GET /api/node", s.nodeView)
 	mux.HandleFunc("GET /api/control", s.getControls)
 	mux.HandleFunc("PATCH /api/control", s.patchControls)
 	mux.HandleFunc("GET /api/control/history", s.controlHistory)
@@ -136,6 +138,16 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"live": true, "status": s.Live.Status()})
+}
+
+// nodeView: the node and its workloads (one per network namespace) from the
+// last keyframes: the console's main screen.
+func (s *Server) nodeView(w http.ResponseWriter, r *http.Request) {
+	if s.Live == nil {
+		errJSON(w, 409, "no live recorder")
+		return
+	}
+	writeJSON(w, 200, s.Live.NodeView())
 }
 
 func (s *Server) samples(w http.ResponseWriter, r *http.Request) {
