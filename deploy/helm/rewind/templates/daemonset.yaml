@@ -58,6 +58,12 @@ spec:
             - --policy=/etc/rewind/policy.json
             {{- end }}
           env:
+            - name: REWIND_CGROUP_ROOT
+              value: /host/sys/fs/cgroup
+            - name: REWIND_KMSG_ENABLED
+              # Reading a mounted /dev/kmsg was denied by the container runtime.
+              # Keep this explicitly off rather than reporting failed collection as healthy.
+              value: "false"
             - name: REWIND_NODE_ID
               valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
           securityContext:
@@ -74,12 +80,13 @@ spec:
           ports:
             - { name: http, containerPort: {{ .Values.service.port }} }
           readinessProbe:
-            httpGet: { path: /api/status, port: http }
+            httpGet: { path: /readyz, port: http }
           resources: {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
             - { name: bundles, mountPath: /var/lib/rewind/bundles }
             - { name: btf, mountPath: /sys/kernel/btf, readOnly: true }
             - { name: tracing, mountPath: /sys/kernel/tracing, readOnly: true }
+            - { name: cgroup, mountPath: /host/sys/fs/cgroup, readOnly: true }
             {{- if .Values.policy }}
             - { name: policy, mountPath: /etc/rewind, readOnly: true }
             {{- end }}
@@ -90,6 +97,8 @@ spec:
           hostPath: { path: /sys/kernel/btf }
         - name: tracing
           hostPath: { path: /sys/kernel/tracing }
+        - name: cgroup
+          hostPath: { path: /sys/fs/cgroup, type: Directory }
         {{- if .Values.policy }}
         - name: policy
           configMap: { name: {{ .Release.Name }}-policy }
