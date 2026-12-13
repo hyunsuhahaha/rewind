@@ -74,15 +74,21 @@ spec:
               valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
           securityContext:
             privileged: false
+            {{- if .Values.podNetnsIterator }}
+            # the runtime's default AppArmor profile denies ptrace-read of other
+            # processes, i.e. opening /proc/<pid>/ns/net, even with CAP_SYS_PTRACE
+            appArmorProfile: { type: Unconfined }
+            {{- end }}
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
               # BPF: load programs/maps; PERFMON: tracing attach; SYS_RESOURCE: memlock on < 5.11
-              # Not added: SYS_ADMIN + SYS_PTRACE would let the agent setns(2) into each
-              # pod netns and use the BPF tcp iterator there (listener backlog sizes);
-              # without them it reads /proc/<pid>/net/{tcp,snmp,netstat}, which these
-              # capabilities allow (measured, docs/investigation.md)
-              add: ["BPF", "PERFMON", "SYS_RESOURCE"]
+              # podNetnsIterator adds SYS_ADMIN + SYS_PTRACE: setns(2) into each pod netns
+              # and read it with the BPF tcp iterator (kernel socket identity for
+              # reconstruction, listener backlogs, per-socket retransmits). Without them
+              # pod sockets come from /proc/<pid>/net/tcp: state and queues only
+              # (docs/limitations.md)
+              add: ["BPF", "PERFMON", "SYS_RESOURCE"{{ if .Values.podNetnsIterator }}, "SYS_ADMIN", "SYS_PTRACE"{{ end }}]
           ports:
             - { name: http, containerPort: {{ .Values.service.port }} }
           readinessProbe:

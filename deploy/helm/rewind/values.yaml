@@ -39,6 +39,20 @@ priorityClassName: system-node-critical
 # stack, so service.listen decides who can reach it.
 hostNetwork: true
 
+# Pod sockets. Off (default): read from /proc/<pid>/net/tcp - socket state and
+# queues, but no kernel identity, so pod sockets cannot be replayed with
+# tcp_state events (shown as "keyframe_untracked"), and listener backlogs and
+# per-socket retransmit counters are unknown (listen_queue_full and
+# retransmitting_sockets cover the host netns only; the per-netns
+# ListenOverflows / RetransSegs counters still work).
+# On: adds CAP_SYS_ADMIN + CAP_SYS_PTRACE so the agent can setns(2) into each
+# pod netns and use the BPF tcp iterator there, and runs the container
+# AppArmor-unconfined (the runtime's default profile denies opening another
+# process's /proc/<pid>/ns/net). This makes the agent root-equivalent on the
+# node (CAP_BPF + hostPID already come close). Needs Kubernetes >= 1.30
+# (securityContext.appArmorProfile).
+podNetnsIterator: false
+
 service:
   port: 9090
   # Bind address of the HTTP API. The API exposes the node's process list,

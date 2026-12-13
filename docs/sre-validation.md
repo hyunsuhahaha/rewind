@@ -102,3 +102,23 @@
 - 대조 실험의 캡처 1건은 PSI 트리거라 이번 변경과 경로가 겹치지 않음. 이 VM에서는 1차 검증에서도 대조 캡처가 간헐적으로 있었음(수정 v1). 오탐률 판단에는 시행 횟수가 부족함
 - CPU quota의 1위 판정이 1차(weak)보다 높게 나왔으나, 2회라 cgroup 리셋 수정의 효과라고 단정하지 않음
 - 랩 VM은 NAT 포트 포워딩으로 대시보드를 보므로 `service.listen=0.0.0.0`으로 배포함. 차트 기본값은 127.0.0.1
+
+## 3차: 독립 리뷰의 높음 3건 수정
+
+| 지적 | 수정 | 확인 |
+|---|---|---|
+| H1. throttling 교차검증이 루트·조상 cgroup의 PSI로도 성립 | `cgroup.throttled_cpu_pressure_pct` 추가: 가장 많이 throttled된 cgroup(동률이면 가장 깊은 것) 자신과 하위의 cpu.pressure를 직접 조회. 규칙은 이 값을 쓰고, 이 지표가 없는 이전 번들은 같은 cgroup 또는 하위만 인정. `relatedPath`는 루트를 어떤 cgroup과도 관련 없음으로 판정 | 수정 전 코드에서 회귀 테스트 실패(루트·slice 압력만으로 supported). 실측: 새 지표가 장애 Pod의 컨테이너 scope를 지목(71.7%, 76.2%) |
+| H2. 기본 권한에서 파드 소켓 재구성·소켓 지표 불가 | `retransmitting_sockets`를 (netns, 커널 주소)로 식별하고 ID 없는 행은 제외. ID 없는 소켓이 있으면 소켓 지표 detail에 하한값임을 표시. 차트에 `podNetnsIterator` 옵션(SYS_ADMIN·SYS_PTRACE, AppArmor unconfined) 추가 | 옵션 켬: setns 7/7, CLOSE_WAIT 재구성 untracked 0·coverage complete, TCP 손실에서 `retransmitting_sockets` 0 → 16(원격지 지목). capability만 추가하면 containerd 기본 AppArmor 프로필이 `/proc/<pid>/ns/net` 접근을 거부함(커널 audit 로그) |
+| H3. README·docs 주장과 최신 근거 불일치 | README 오버헤드 표에 VM 처리량 −58%, 헤드라인 문구 수정, 재구성 98.6%의 적용 범위, 클러스터 검증 범위. limitations·design의 오래된 문장 수정 | - |
+
+### 장애 회귀 (기본 권한, 각 2회)
+
+| 장애 | 감지 / 1위 정답 | 감지 시간 | 1위 판정 |
+|---|---|---|---|
+| CPU quota 제한 | 2/2 / 2/2 | 4.55–5.00 s | supported ×2 |
+| CLOSE_WAIT 누적 | 2/2 / 2/2 | 6.47–6.74 s | supported ×2 |
+| TCP 손실 15% | 2/2 / 2/2 | 2.51–3.62 s | supported ×2 |
+| CPU 경합 | 2/2 / 2/2 | 2.44–3.98 s | weak, supported |
+| 무장애 대조 | 캡처 0 | - | - |
+
+- 번들 검증 8/8 통과. 기본 권한에서 소켓 지표 detail에 "ID 없는 소켓 415/795개, 하한값"이 표시됨

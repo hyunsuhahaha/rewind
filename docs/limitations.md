@@ -40,7 +40,8 @@ REWIND가 기록하는 증거가 **무엇을 의미하고 무엇을 의미하지
 
 ## 검증 환경
 - WSL2(커널 6.6, Hyper-V 경량 VM)에서 검증했다. 가상 디스크라서 block latency 절대값은 물리 장비와 다르다. 다른 WSL 배포판과 커널을 공유하므로 배경 부하가 결과에 섞여 있다(design.md §4).
-- 실제 Kubernetes 노드, 물리 서버, 다른 커널 버전(5.x)에서는 아직 검증하지 않았다.
+- 단일 노드 k3s(VirtualBox Ubuntu 24.04, 커널 7.0)에 Helm으로 배포해 장애 4종을 주입했다(docs/sre-validation.md). 이 VM에서 상시 수집 시 HTTP 처리량이 약 −58%였다.
+- 다중 노드 클러스터, 물리 서버, 다른 커널 버전(5.x)에서는 아직 검증하지 않았다.
 
 ## 실험으로 확인한 신호 한계
 
@@ -56,4 +57,5 @@ REWIND가 기록하는 증거가 **무엇을 의미하고 무엇을 의미하지
 - **cgroup PSI**: iterator가 읽는 `psi_group.total`은 커널이 약 2 s 주기로 집계한다. 그래서 2 s보다 짧은 구간의 cgroup PSI 비율은 의미가 없다. 트리거 시점 비율은 최소 1.9 s 간격의 키프레임 쌍으로 계산한다(실험 L에서 찾은 버그).
 - **카운터형 지표의 오탐**: `listen_overflows`처럼 "1건이라도 있으면" 표시하는 지표는 평상시의 드문 drop에도 뜬다(무장애 대조군 3회 중 1회). 값과 기준선이 함께 표시된다.
 - **시나리오 범위**: fd 고갈, conntrack 고갈, 하드웨어 I/O 오류, NUMA 불균형은 아직 시나리오로 검증하지 않았다. interrupts·limits를 트리거 시점에만 수집하는 결정은 이 범위 안에서 내린 것이다.
-- **원인 분석과 상태 지표**: 규칙 기반 조사 엔진은 아직 상태 키프레임 지표(예: cgroup 스로틀링 100%)를 증거로 쓰지 않는다. 대시보드에 나란히 보여 줄 뿐이다.
+- **원인 분석과 상태 지표**: 조사 엔진은 상태 키프레임 지표를 증거로 쓴다(`internal/analysis/state.go`: cgroup 스로틀링, OOM, 메모리 압박, 소켓 누수 등). cgroup 간 교차검증은 같은 cgroup 또는 그 하위만 인정한다. 루트·slice 같은 조상의 PSI는 모든 자식을 포함하므로 증거가 되지 않는다(2026-12 리뷰 H1에서 수정).
+- **K8s 기본 권한에서 파드 소켓**: Helm 기본값에는 SYS_ADMIN이 없어 파드 netns에 setns할 수 없다. 파드 소켓은 `/proc/<pid>/net/tcp`로 읽고, 커널 소켓 ID·LISTEN backlog·소켓별 누적 재전송이 없다. 그래서 파드 소켓은 tcp_state 이벤트로 재구성하지 않고(`keyframe_untracked`), `socket.listen_queue_full`과 `socket.retransmitting_sockets`는 파드에 대해 하한값이다(지표 detail에 표시). netns별 `ListenOverflows`·`RetransSegs` 카운터는 동작한다. `podNetnsIterator: true`가 이를 해소하지만 SYS_ADMIN·SYS_PTRACE와 AppArmor unconfined가 필요하다.
