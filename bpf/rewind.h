@@ -114,7 +114,7 @@ struct rw_config {
 	__u32 tcp_state_sample_n; /* emit 1/N of TCP state transitions (0 = never, 1 = all) */
 	__u32 enabled_mask;     /* bit per rw_source */
 	__u32 focus_tgid;       /* 0 = no focus; else only emit sched/block events of this tgid */
-	__u32 _pad;
+	__u32 tcp_retx_sample_n; /* emit 1/N of retransmits (0/1 = all); raised by the overhead governor */
 	__u64 focus_cgroup;     /* 0 = no focus; else only emit events of this cgroup */
 };
 

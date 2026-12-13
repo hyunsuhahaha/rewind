@@ -71,6 +71,7 @@ func agent(args []string, log *slog.Logger) int {
 	dir := fs.String("bundle-dir", "/var/lib/rewind/bundles", "incident bundle directory")
 	listen := fs.String("listen", "127.0.0.1:9090", "API / metrics / dashboard listen address")
 	tokenFile := fs.String("control-token-file", "", "file holding the bearer token required to change controls or trigger; without it only loopback clients may")
+	readTokenFile := fs.String("read-token-file", "", "file holding the bearer token required from non-loopback clients to read the API, dashboard and metrics (/readyz stays open)")
 	policyPath := fs.String("policy", "", "capture policy JSON (defaults built in)")
 	ringMB := fs.Int("ringbuf-mb", 8, "BPF ring buffer size (MiB, power of two)")
 	schedBackend := fs.String("sched-backend", "auto", "wait-start storage for sched hooks: auto|tls (task storage, kernel>=6.2)|lru")
@@ -134,10 +135,20 @@ func agent(args []string, log *slog.Logger) int {
 		log.Error("control token", "err", err)
 		return 1
 	}
-	if token == "" && !isLoopbackListen(*listen) {
-		log.Warn("listening beyond loopback without --control-token-file: remote clients can read but not change controls", "listen", *listen)
+	readTok, err := readToken(*readTokenFile)
+	if err != nil {
+		log.Error("read token", "err", err)
+		return 1
 	}
-	srv := (&api.Server{Root: *dir, Live: rec, Registry: reg, Log: log, Token: token}).Serve(*listen)
+	if !isLoopbackListen(*listen) {
+		if token == "" {
+			log.Warn("listening beyond loopback without --control-token-file: remote clients cannot change controls", "listen", *listen)
+		}
+		if readTok == "" {
+			log.Warn("listening beyond loopback without --read-token-file: any client that reaches this address can read process lists, socket tables and bundles", "listen", *listen)
+		}
+	}
+	srv := (&api.Server{Root: *dir, Live: rec, Registry: reg, Log: log, Token: token, ReadToken: readTok}).Serve(*listen)
 	log.Info("rewind agent running", "listen", *listen, "bundles", *dir, "policy", pol.Version, "trigger_policy", pol.Trigger.Version(), "continuous", *dump != "")
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

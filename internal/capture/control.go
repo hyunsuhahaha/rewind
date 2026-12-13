@@ -34,6 +34,12 @@ type Controls struct {
 	// Node-state components: off | keyframe (every keyframe) | trigger (only
 	// the trigger keyframe).
 	Components map[string]string `json:"components"`
+	// Kernel focus filter (sched/block events only): 0 = off. Narrows event
+	// capture to one process / cgroup while investigating a known workload.
+	// Not restored after a restart: a forgotten filter would hide the next
+	// incident's culprit.
+	FocusTgid   uint32 `json:"focus_tgid,omitempty"`
+	FocusCgroup uint64 `json:"focus_cgroup,omitempty"`
 }
 
 var componentModes = []string{"off", "keyframe", "trigger"}
@@ -65,6 +71,8 @@ type ControlPatch struct {
 	Keyframes     *bool             `json:"keyframes,omitempty"`
 	KeyframeEvery *int              `json:"keyframe_every_s,omitempty"`
 	Components    map[string]string `json:"components,omitempty"`
+	FocusTgid     *uint32           `json:"focus_tgid,omitempty"`   // 0 clears
+	FocusCgroup   *uint64           `json:"focus_cgroup,omitempty"` // 0 clears
 }
 
 // ControlChange is one audit-log entry.
@@ -138,6 +146,14 @@ func (c Controls) apply(p ControlPatch) (Controls, []string, []string, error) {
 			diff = append(diff, fmt.Sprintf("component %s: %s → %s", k, old, v))
 		}
 	}
+	if p.FocusTgid != nil && *p.FocusTgid != n.FocusTgid {
+		diff = append(diff, fmt.Sprintf("focus_tgid: %d → %d", n.FocusTgid, *p.FocusTgid))
+		n.FocusTgid = *p.FocusTgid
+	}
+	if p.FocusCgroup != nil && *p.FocusCgroup != n.FocusCgroup {
+		diff = append(diff, fmt.Sprintf("focus_cgroup: %d → %d", n.FocusCgroup, *p.FocusCgroup))
+		n.FocusCgroup = *p.FocusCgroup
+	}
 	sort.Strings(diff)
 	if len(diff) == 0 {
 		return c, nil, nil, nil
@@ -163,6 +179,9 @@ func (c Controls) warnings() []string {
 	}
 	if on == 0 {
 		w = append(w, "every kernel event source is off: bundles will contain samples and state only")
+	}
+	if c.FocusTgid != 0 || c.FocusCgroup != 0 {
+		w = append(w, "focus is set: sched/block events outside the focused process/cgroup are filtered in the kernel; an incident caused elsewhere keeps only counters and state keyframes")
 	}
 	if !c.Keyframes {
 		for k, v := range c.Components {
@@ -335,6 +354,7 @@ func (r *Recorder) initControls() {
 			c.KeyframeEvery = saved.KeyframeEvery
 		}
 		c.Keyframes = saved.Keyframes && r.kfStore != nil
+		// focus is deliberately not restored (see Controls.FocusTgid)
 		r.log.Info("restored operator controls", "version", c.Version, "file", filepath.Join(r.ctlLog.dir, "control-state.json"))
 	}
 	if err := r.effect(c); err != nil {
@@ -342,13 +362,31 @@ func (r *Recorder) initControls() {
 	}
 }
 
+// enableKeyframes starts state keyframes at runtime. Caller is the Run
+// goroutine (the only writer of these fields); initKeyframes publishes the
+// store under r.mu for concurrent Status() readers.
+func (r *Recorder) enableKeyframes() error {
+	r.mu.Lock()
+	on := r.kfStore != nil
+	r.cfg.Keyframes.Enabled = true
+	r.mu.Unlock()
+	if on {
+		return nil
+	}
+	r.initKeyframes()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.kfStore == nil {
+		return errors.New("keyframes cannot be enabled on this kernel (see agent log)")
+	}
+	return nil
+}
+
 // effect makes c the running configuration. Caller is the Run goroutine (or New).
 func (r *Recorder) effect(c Controls) error {
-	if c.Keyframes && r.kfStore == nil {
-		r.cfg.Keyframes.Enabled = true
-		r.initKeyframes()
-		if r.kfStore == nil {
-			return errors.New("keyframes cannot be enabled on this kernel (see agent log)")
+	if c.Keyframes {
+		if err := r.enableKeyframes(); err != nil {
+			return err
 		}
 	}
 	r.mu.Lock()
@@ -359,10 +397,11 @@ func (r *Recorder) effect(c Controls) error {
 			src = append(src, s)
 		}
 	}
-	prevSrc := r.cfg.Policy.EnabledSources
+	prevSrc, prevTgid, prevCg := r.cfg.Policy.EnabledSources, r.focusTgid, r.focusCgroup
 	r.cfg.Policy.EnabledSources = src
+	r.focusTgid, r.focusCgroup = c.FocusTgid, c.FocusCgroup
 	if err := r.applyConfig(); err != nil {
-		r.cfg.Policy.EnabledSources = prevSrc
+		r.cfg.Policy.EnabledSources, r.focusTgid, r.focusCgroup = prevSrc, prevTgid, prevCg
 		return err
 	}
 	for name, on := range c.Triggers {

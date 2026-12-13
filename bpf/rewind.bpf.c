@@ -547,6 +547,14 @@ int BPF_PROG(rw_tcp_retransmit_skb, const struct sock *sk, const struct sk_buff 
 	if (!enabled(c, RW_SRC_TCP_RETX))
 		return 0;
 	stat_inc(RW_SRC_TCP_RETX * RW_ST_PER_SRC + RW_ST_SEEN);
+	/* SEEN above keeps the exact count (triggers, metrics); under a
+	 * retransmit storm the governor thins the per-event records instead of
+	 * letting ring buffer reservations fail at random */
+	__u32 n = c->tcp_retx_sample_n;
+	if (n > 1 && (bpf_get_prandom_u32() % n) != 0) {
+		stat_inc(RW_SRC_TCP_RETX * RW_ST_PER_SRC + RW_ST_SAMPLED_OUT);
+		return 0;
+	}
 	struct rw_event *e = reserve(RW_SRC_TCP_RETX);
 	if (!e)
 		return 0;
