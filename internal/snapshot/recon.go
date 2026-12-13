@@ -33,6 +33,9 @@ type ReconInfo struct {
 	// Event gaps make the result a lower bound; set by the caller from source counters.
 	EventsSampledOut uint64 `json:"events_sampled_out,omitempty"`
 	EventsLost       uint64 `json:"events_lost,omitempty"`
+	// Procfs rows have no kernel address and cannot be joined to SockEvent.Sk.
+	// Preserve them as observations, never merge them under the zero key.
+	UntrackedSockets int `json:"untracked_sockets,omitempty"`
 }
 
 // SocketsAt reconstructs the TCP socket table at instant t from the newest
@@ -52,19 +55,29 @@ func SocketsAt(kfs []*Keyframe, evs []SockEvent, t uint64) ([]Socket, ReconInfo)
 		}
 	}
 	tbl := map[uint64]Socket{}
+	var untracked []Socket
 	var order []uint64
 	from := uint64(0)
 	if base != nil {
 		info.BaseSeq, info.BaseAgeNs = base.Seq, t-base.SockEnd
 		from = base.SockStart
 		for _, s := range base.Sockets {
+			if s.Sk == 0 {
+				s.Source = "keyframe_untracked"
+				untracked = append(untracked, s)
+				continue
+			}
 			tbl[s.Sk] = s
 			order = append(order, s.Sk)
 		}
 	}
+	info.UntrackedSockets = len(untracked)
 	i := sort.Search(len(evs), func(i int) bool { return evs[i].Ts > from })
 	for ; i < len(evs) && evs[i].Ts <= t; i++ {
 		e := evs[i]
+		if e.Sk == 0 {
+			continue // no identity: cannot update or delete any known socket
+		}
 		info.EventsApplied++
 		s, ok := tbl[e.Sk]
 		if e.New == tcpClose {
@@ -97,7 +110,7 @@ func SocketsAt(kfs []*Keyframe, evs []SockEvent, t uint64) ([]Socket, ReconInfo)
 			delete(tbl, sk) // order may hold an sk twice after close+reuse
 		}
 	}
-	return out, info
+	return append(out, untracked...), info
 }
 
 // NearestKeyframe returns the socket table of the newest keyframe at or before
