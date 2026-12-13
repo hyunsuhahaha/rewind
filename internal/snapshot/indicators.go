@@ -144,6 +144,8 @@ var (
 	iCgMemPress = def("cgroup", "max_memory_pressure_pct", "% stalled", 10, 3, 5)
 	iCgIOPress  = def("cgroup", "max_io_pressure_pct", "% stalled", 20, 3, 10)
 	iCgCPUPress = def("cgroup", "max_cpu_pressure_pct", "% stalled", 30, 2, 10)
+	// cpu.pressure of the most throttled cgroup's own subtree (same scale)
+	iThrCPUPress = def("cgroup", "throttled_cpu_pressure_pct", "% stalled", 30, 2, 10)
 
 	iKmsgErr = def("kmsg", "kernel_warnings", "records", 1, 1, 1)
 
@@ -507,6 +509,7 @@ func rates(a, b *Keyframe, t tops) map[string]float64 {
 				prev[c.Path] = c
 			}
 			var thr, oom, mmax, mhigh, mp, ip, cp float64
+			throttle, cpuPress := map[string]float64{}, map[string]float64{}
 			var by map[string]map[string]float64
 			if t != nil {
 				by = map[string]map[string]float64{}
@@ -532,6 +535,7 @@ func rates(a, b *Keyframe, t tops) map[string]float64 {
 					v := 100 * float64(y.NrThrottled-x.NrThrottled) / p
 					thr = math.Max(thr, v)
 					put(iThrottle, y.Path, v)
+					throttle[y.Path] = v
 				}
 				if y.Path != "/" { // root's oom counters double-count children
 					oom += float64(y.OOMKill - x.OOMKill)
@@ -551,9 +555,19 @@ func rates(a, b *Keyframe, t tops) map[string]float64 {
 				v = float64(y.CPUPressureUs-x.CPUPressureUs) / (dt * 1e6) * 100
 				cp = math.Max(cp, v)
 				put(iCgCPUPress, y.Path, v)
+				cpuPress[y.Path] = v
 			}
 			r[iThrottle], r[iCgOOM], r[iCgMemMax], r[iCgMemHigh] = thr, oom, mmax, mhigh
 			r[iCgMemPress], r[iCgIOPress], r[iCgCPUPress] = mp, ip, cp
+			// CPU stall of the throttled cgroup itself (or its children),
+			// looked up directly: the node-wide maximum is almost always
+			// the root or a slice, which would "agree" with any throttling
+			if path, v, ok := throttledStall(throttle, cpuPress); ok {
+				r[iThrCPUPress] = v
+				if t != nil {
+					t.set(iThrCPUPress, []Contrib{{Name: path, Value: round3(v)}})
+				}
+			}
 			if by != nil {
 				// hierarchical counters name the leaf; per-cgroup ratios are not hierarchical
 				hier := map[string]bool{iCgOOM: true, iCgMemMax: true, iCgMemHigh: true, iCgCPUCores: true}
@@ -592,24 +606,37 @@ func rates(a, b *Keyframe, t tops) map[string]float64 {
 		}
 	}
 	if len(a.Sockets) > 0 && len(b.Sockets) > 0 {
-		prev := map[uint64]uint32{}
-		for _, s := range a.Sockets {
-			prev[s.Sk] = s.Retrans
+		// identity = (netns, kernel address). Rows without a kernel address
+		// (procfs fallback: no total_retrans either) cannot be followed across
+		// keyframes and are left out, not merged under one zero key.
+		type sid struct {
+			ns uint32
+			sk uint64
 		}
-		var n float64
-		for _, s := range b.Sockets {
-			if p, ok := prev[s.Sk]; ok && s.Retrans > p {
-				n++
+		prev := map[sid]uint32{}
+		for _, s := range a.Sockets {
+			if s.Sk != 0 {
+				prev[sid{s.NetNS, s.Sk}] = s.Retrans
 			}
 		}
-		r[iSockRetr] = n
+		var n float64
+		var by map[string]float64
 		if t != nil {
-			by := map[string]float64{}
-			for _, s := range b.Sockets {
-				if p, ok := prev[s.Sk]; ok && s.Retrans > p {
+			by = map[string]float64{}
+		}
+		for _, s := range b.Sockets {
+			if s.Sk == 0 {
+				continue
+			}
+			if p, ok := prev[sid{s.NetNS, s.Sk}]; ok && s.Retrans > p {
+				n++
+				if by != nil {
 					by[fmt.Sprintf("remote %s:%d", s.Dst, s.DPort)]++
 				}
 			}
+		}
+		r[iSockRetr] = n
+		if by != nil {
 			t.set(iSockRetr, topOf(by, false, topN))
 		}
 	}
@@ -826,6 +853,12 @@ func Compare(kfs []*Keyframe, baseEnd uint64, at *Keyframe) []Indicator {
 		top[iKmsgErr] = topOf(hits, false, topN)
 	}
 
+	untracked := 0
+	for _, s := range at.Sockets {
+		if s.Sk == 0 {
+			untracked++
+		}
+	}
 	var out []Indicator
 	for key, v := range cur {
 		sp, ok := specs[key]
@@ -840,6 +873,9 @@ func Compare(kfs []*Keyframe, baseEnd uint64, at *Keyframe) []Indicator {
 		}
 		if key == iSlab {
 			ind.Detail = slabDetail
+		}
+		if (key == iSockRetr || key == iListenFul) && untracked > 0 {
+			ind.Detail = fmt.Sprintf("%d of %d sockets were read without kernel identity (procfs fallback, e.g. pod netns without CAP_SYS_ADMIN): retransmit counters and listen backlogs are unknown for them, so this value is a lower bound", untracked, len(at.Sockets))
 		}
 		ind.Top = top[key]
 		ind.Trend = trend[key]
@@ -916,6 +952,32 @@ func isDevChar(c byte) bool {
 
 // cdelta: counter increase b-a, 0 when the counter went backwards (reset,
 // namespace recreated) instead of wrapping around.
+// throttledStall picks the most throttled cgroup (the deepest one on ties: a
+// container scope throttles its pod slice too) and returns the largest
+// cpu.pressure within its own subtree. The root never qualifies.
+func throttledStall(throttle, cpuPress map[string]float64) (string, float64, bool) {
+	best, bestV := "", 0.0
+	for p, v := range throttle {
+		if p == "/" || p == "" || v <= 0 {
+			continue
+		}
+		if v > bestV || (v == bestV && (len(p) > len(best) || (len(p) == len(best) && p < best))) {
+			best, bestV = p, v
+		}
+	}
+	if best == "" {
+		return "", 0, false
+	}
+	prefix := strings.TrimSuffix(best, "/") + "/"
+	stall := 0.0
+	for p, v := range cpuPress {
+		if p == best || strings.HasPrefix(p, prefix) {
+			stall = math.Max(stall, v)
+		}
+	}
+	return best, stall, true
+}
+
 // cgroupRecreated reports whether y is a different incarnation of the cgroup
 // at x's path: a changed kernfs id, or any cumulative counter going backwards
 // (the cgroupfs fallback may not know the id).

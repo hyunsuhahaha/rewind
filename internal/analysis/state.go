@@ -74,9 +74,31 @@ func topName(i snapshot.Indicator) string {
 	return ""
 }
 
-// related: same cgroup, or one contains the other.
+// throttledStall: the throttled cgroup's own tasks stalled for CPU. Bundles
+// with cgroup.throttled_cpu_pressure_pct carry the stall of that cgroup's
+// subtree; older bundles only have the node-wide top list, where a pressure
+// cgroup counts only if it is the throttled cgroup or below it (an ancestor's
+// PSI includes every child, so it would agree with any throttling).
+func throttledStall(sv *stateView, path string) (snapshot.Indicator, bool) {
+	if p, ok := sv.get("cgroup.throttled_cpu_pressure_pct"); ok {
+		return p, p.Fired
+	}
+	p, ok := sv.get("cgroup.max_cpu_pressure_pct")
+	if !ok || !p.Fired || path == "" {
+		return p, false
+	}
+	for _, c := range p.Top {
+		if c.Name != "/" && c.Name != "" && (c.Name == path || strings.HasPrefix(c.Name, strings.TrimSuffix(path, "/")+"/")) {
+			return p, true
+		}
+	}
+	return p, false
+}
+
+// related: same cgroup, or one contains the other. The root contains every
+// cgroup and so relates to nothing.
 func relatedPath(a, b string) bool {
-	if a == "" || b == "" {
+	if a == "" || b == "" || a == "/" || b == "/" {
 		return false
 	}
 	a, b = strings.TrimSuffix(a, "/")+"/", strings.TrimSuffix(b, "/")+"/"
@@ -118,7 +140,7 @@ func stateCandidates(sv *stateView, nodeMemPSIRose bool) []Candidate {
 			if path != "" {
 				c.Entities = append(c.Entities, cgEntity(path, "throttled", thr))
 			}
-			if p, ok := sv.get("cgroup.max_cpu_pressure_pct"); ok && p.Fired && anyRelated(p, path) {
+			if p, ok := throttledStall(sv, path); ok {
 				c.Score += 2
 				c.Supporting = append(c.Supporting, f(p), inf("the same cgroup's tasks were stalled waiting for CPU (cgroup cpu.pressure) while it was throttled: the limit, not only the counter, delayed work"))
 			} else {

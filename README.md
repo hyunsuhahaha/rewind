@@ -1,6 +1,7 @@
 <h1 align="center">REWIND</h1>
 <p align="center"><b>장애 당시의 노드 상황을 사후에 재현하기 위한 eBPF 기반 기록기</b><br>
-<b>낮은 관측 오버헤드</b>로 상시 실행 · 장애 감지 시 전후의 커널 이벤트와 프로세스·소켓·cgroup 상태 보존</p>
+평상시 커널 안 집계 위주로 상시 실행 · 장애 감지 시 전후의 커널 이벤트와 프로세스·소켓·cgroup 상태 보존<br>
+<sub>상시 비용은 환경에 크게 좌우됨: WSL2 p95 +6.4%, VirtualBox k3s VM 처리량 −58% (아래 관측 오버헤드)</sub></p>
 
 <p align="center">
   <img src="docs/img/rewind.gif" alt="장애 구간을 되감으며 소켓·프로세스 테이블을 재구성하는 화면" width="900"><br>
@@ -79,8 +80,10 @@ REWIND의 접근:
 | 항상 전부 기록(비교군) 대비 | CPU 1/16, p95 증가폭 약 1/9 | 〃 |
 | 스케줄러 hook 최적화 (LRU → task storage) | 호출당 커널 시간 −41%, 커널 CPU −53% | [optimization.md](docs/optimization.md) |
 | 상태 키프레임 추가 후 에이전트 CPU | −49% (기존 2초마다 `/proc` 순회를 대체) | [state-snapshot.md](docs/state-snapshot.md) |
+| **k3s VM (VirtualBox, 4 vCPU, 커널 7.0)** HTTP 처리량 | 수집 OFF 585 → ON 245 req/s (**−58%**), p95 31 → 89 ms² | [sre-validation.md](docs/sre-validation.md) |
 
-¹ 기준선 자체의 반복 간 변동(±17%)보다 작은 값이라 "예산 충족"으로는 주장하지 않음
+¹ 기준선 자체의 반복 간 변동(±17%)보다 작은 값이라 "예산 충족"으로는 주장하지 않음<br>
+² 위 WSL2 수치와 같은 측정이 아님(다른 워크로드·하이퍼바이저, 타이머 우회 설정). scheduler 소스만 끄면 처리량이 크게 회복되어 sched hook 비용이 주원인으로 보이나 원인 확정 전. 상시 비용은 배포 환경에서 직접 재야 함
 
 **상태 스냅샷**
 
@@ -90,7 +93,9 @@ REWIND의 접근:
 | cgroup 수집 | cgroup 파일 vs BPF iter/cgroup (1,141개) | 141 ms → **2.1 ms** |
 | 메모리 이력 | 전체 보관 vs 행 단위 델타 (32 MB 상한) | 22 s → 68 s+ 보관, RSS −20% |
 | 번들 저장 | 전체 gz vs 델타 gz (120 s 캡처) | 12.35 MB → 0.42 MB |
-| 소켓 테이블 재구성 | 키프레임만 vs 키프레임 + tcp_state 이벤트 | 최저 일치율 0.6% → 98.6% |
+| 소켓 테이블 재구성 | 키프레임만 vs 키프레임 + tcp_state 이벤트 | 최저 일치율 0.6% → 98.6% (호스트 netns, WSL2)³ |
+
+³ BPF tcp iterator로 읽은 소켓에만 해당. K8s 기본 권한(Helm 기본값)에서는 파드 소켓을 `/proc/<pid>/net/tcp`로 읽어 커널 소켓 ID가 없으므로, 파드 소켓은 이벤트로 재구성하지 않고 키프레임 값만 보여 줌(`keyframe_untracked`). `podNetnsIterator: true`(SYS_ADMIN·SYS_PTRACE, AppArmor unconfined)면 파드 소켓도 재구성됨 — k3s 검증: untracked 564–659개 → 0
 
 ## 화면
 
@@ -165,8 +170,8 @@ curl -XPOST 127.0.0.1:9090/api/trigger -H 'Content-Type: application/json' -d '{
 
 - 포함: 단일 노드 에이전트, pull 방식 플릿 콘솔
 - 미수집: 패킷 payload, HTTP body, 인증 정보, TLS 평문
-- 초안: `deploy/helm/rewind` (DaemonSet, privileged 대신 CAP_BPF/CAP_PERFMON, system-node-critical, CPU limit 없음), 클러스터 미검증
-- 파드 netns: 소켓·TCP 카운터를 netns별로 수집, 파드 안 장애 자동 탐지 8/8 (수정 전 4/8) — [실험 P](docs/investigation.md)
+- Helm: `deploy/helm/rewind` (DaemonSet, privileged 대신 CAP_BPF/CAP_PERFMON, system-node-critical, CPU limit 없음, API 기본 127.0.0.1). 단일 노드 k3s(VirtualBox VM, 커널 7.0)에서 배포·장애 주입 검증, 다중 노드 클러스터는 미검증 — [sre-validation.md](docs/sre-validation.md)
+- 파드 netns: 소켓·TCP 카운터를 netns별로 수집, 파드 안 장애 자동 탐지 8/8 (수정 전 4/8) — [실험 P](docs/investigation.md). 기본 권한에서 파드 소켓의 한계는 위 ³
 - 미구현: 번들의 노드 외부 업로드 (노드 소실 시 번들도 소실)
 - 예정: Alertmanager 연동
-- 측정 한계: WSL2 단일 호스트 (각 문서에 명시)
+- 측정 한계: WSL2 단일 호스트 + VirtualBox 단일 VM. 장애 실험은 시나리오당 2회 수준이라 정확도·오탐률을 주장하지 않음 (각 문서에 명시)
