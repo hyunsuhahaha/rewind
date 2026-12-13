@@ -74,7 +74,7 @@ func TestStartupGraceAndBaseline(t *testing.T) {
 	}
 	e = NewEngine(p)
 	// noisy host: baseline around 45..58 (p90 ~ 58 -> effective ~70)
-	for i := 0; i < 40; i++ {
+	for i := 0; i < 400; i++ {
 		e.Evaluate(cpu(45 + float64(i%14)))
 	}
 	thr, base, n := e.Effective(0)
@@ -139,4 +139,28 @@ func TestSetRuleDisableAndRearm(t *testing.T) {
 	if e.SetRule("nope", true, 0) == nil {
 		t.Fatal("unknown rule accepted")
 	}
+}
+
+// A signal creeping up steadily: the old learner absorbed every value under
+// the threshold, so the baseline p90 trailed the signal by ~10% of the window
+// and threshold = 1.2*p90 stayed above it forever. It must fire.
+func TestBaselineDoesNotRatchetWithSlowOnset(t *testing.T) {
+	p := Policy{Rules: []Rule{{Name: "cpu_saturation", Signal: "psi_cpu_some_pct", Threshold: 10, Consecutive: 3, ClearRatio: .6,
+		BaselineQuantile: .9, BaselineFactor: 1.2, BaselineWindow: 300, MinBaseline: 30, Enabled: true}}}
+	e := NewEngine(p)
+	for i := 0; i < 300; i++ {
+		e.Evaluate(cpu(20 + float64(i%5))) // normal 20..24, threshold ~29
+	}
+	thr0, _, _ := e.Effective(0)
+	for i := 0; i < 1200; i++ {
+		v := 22 + 0.05*float64(i) // +3 per minute at 1 s windows
+		if len(e.Evaluate(cpu(v))) > 0 {
+			if v > 2*thr0 {
+				t.Fatalf("fired only at %.1f (initial threshold %.1f)", v, thr0)
+			}
+			return
+		}
+	}
+	thr, _, _ := e.Effective(0)
+	t.Fatalf("slow onset never fired: threshold %.1f -> %.1f", thr0, thr)
 }

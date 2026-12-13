@@ -8,7 +8,7 @@ import (
 )
 
 func TestReadTokenGuardsRemoteReads(t *testing.T) {
-	s := &Server{Root: t.TempDir(), Live: readinessLive{health: &capture.CollectionHealth{Ready: true}}, ReadToken: "r", Token: "c"}
+	s := &Server{AllowedHosts: testHosts, Root: t.TempDir(), Live: readinessLive{health: &capture.CollectionHealth{Ready: true}}, ReadToken: "r", Token: "c"}
 	h := s.Handler()
 	for _, tc := range []struct {
 		name, path, remote, auth string
@@ -36,7 +36,7 @@ func TestReadTokenGuardsRemoteReads(t *testing.T) {
 }
 
 func TestNoReadTokenKeepsReadsOpen(t *testing.T) {
-	h := (&Server{Root: t.TempDir()}).Handler()
+	h := (&Server{AllowedHosts: testHosts, Root: t.TempDir()}).Handler()
 	req := httptest.NewRequest("GET", "/api/incidents", nil)
 	req.RemoteAddr = "10.0.0.5:4000"
 	rec := httptest.NewRecorder()

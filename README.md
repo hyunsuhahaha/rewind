@@ -122,7 +122,7 @@ REWIND의 접근:
 
 ## 빠른 시작
 
-- 실행: Linux 5.8+ (BTF), cgroup v2, PSI, root 또는 `CAP_BPF`+`CAP_PERFMON`. cgroup iterator는 6.1+ (미지원 시 cgroup 파일로 대체)
+- 실행: Linux 5.8+ (BTF), cgroup v2, PSI, root 또는 `CAP_BPF`+`CAP_PERFMON`. cgroup iterator는 6.1+ (미지원 시 cgroup 파일로 대체). 블록 지연은 5.11+ (그 전 커널은 tracepoint 인자가 달라 해당 hook을 실패로 보고하고 기록하지 않음). 실제로 검증한 커널은 6.6(WSL2)과 7.0(VirtualBox)뿐
 - 빌드: Go 1.22+, clang 14+, bpftool, Node 18+
 
 ```bash
@@ -158,20 +158,21 @@ curl -XPOST 127.0.0.1:9090/api/trigger -H 'Content-Type: application/json' -d '{
 |---|---|
 | `GET /api/status` | 상태 머신, 버퍼, governor, 키프레임 저장소 |
 | `GET /api/node` | 노드 뷰: netns(파드)별 CPU·메모리·소켓·신호, 파드 간 연결 |
-| `POST /api/trigger` | 수동 트리거 |
+| `POST /api/trigger` | 수동 트리거 (제어 토큰 또는 loopback) |
 | `GET /api/incidents`, `/api/incidents/{id}` | 목록, manifest·분석·상태 요약 |
 | `GET /api/incidents/{id}/timeline`, `/events` | 원본 이벤트 기반 버킷, 원본 이벤트 조회 |
 | `GET /api/incidents/{id}/state?at=<mono ns>` | 해당 시점의 소켓·프로세스 테이블 재구성 |
 | `GET /api/incidents/{id}/verify`, `/export` | 번들 검증, tar.gz |
 | `GET·PATCH /api/control`, `GET /api/control/history` | 런타임 컨트롤, 변경 이력 |
 | `GET /metrics` | Prometheus (`rewind_*`) |
+| `GET /readyz`, `/livez` | 준비: 제어 루프와 키프레임 수집이 최근에 성공(키프레임 off면 ready + 사유). 생존: 제어 루프가 60 s 안에 돎 |
 
 ## 범위
 
 - 포함: 단일 노드 에이전트, pull 방식 플릿 콘솔
 - 미수집: 패킷 payload, HTTP body, 인증 정보, TLS 평문
 - Helm: `deploy/helm/rewind` (DaemonSet, privileged 대신 CAP_BPF/CAP_PERFMON, system-node-critical, CPU limit 없음, API 기본 127.0.0.1). 단일 노드 k3s(VirtualBox VM, 커널 7.0)에서 배포·장애 주입 검증, 다중 노드 클러스터는 미검증 — [sre-validation.md](docs/sre-validation.md)
-- 파드 netns: 소켓·TCP 카운터를 netns별로 수집, 파드 안 장애 자동 탐지 8/8 (수정 전 4/8) — [실험 P](docs/investigation.md). 기본 권한에서 파드 소켓의 한계는 위 ³
+- 파드 netns: 소켓·TCP 카운터를 netns별로 수집, 파드 안 장애 자동 탐지 8/8 (수정 전 4/8, 시나리오 4종 × 2회라 정확도 주장이 아님) — [실험 P](docs/investigation.md). 기본 권한에서 파드 소켓의 한계는 위 ³
 - 미구현: 번들의 노드 외부 업로드 (노드 소실 시 번들도 소실)
 - 예정: Alertmanager 연동
 - 측정 한계: WSL2 단일 호스트 + VirtualBox 단일 VM. 장애 실험은 시나리오당 2회 수준이라 정확도·오탐률을 주장하지 않음 (각 문서에 명시)

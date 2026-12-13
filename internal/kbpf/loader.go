@@ -117,19 +117,28 @@ type Kernel struct {
 // programs on scheduler hooks could re-enter (deadlock risk); 6.2 made the
 // helpers trylock-based for tracing programs.
 func tlsSafe() (bool, string) {
-	var u unix.Utsname
-	if err := unix.Uname(&u); err != nil {
-		return false, "uname failed"
+	ok, rel, err := kernelAtLeast(6, 2)
+	if err != nil {
+		return false, err.Error()
 	}
-	rel := unix.ByteSliceToString(u.Release[:])
-	var maj, min int
-	if _, err := fmt.Sscanf(rel, "%d.%d", &maj, &min); err != nil {
-		return false, "cannot parse kernel release " + rel
-	}
-	if maj < 6 || (maj == 6 && min < 2) {
+	if !ok {
 		return false, fmt.Sprintf("kernel %s < 6.2: task storage on scheduler hooks is not re-entrancy safe", rel)
 	}
 	return true, ""
+}
+
+// kernelAtLeast compares the running kernel's release with maj.min.
+func kernelAtLeast(maj, min int) (bool, string, error) {
+	var u unix.Utsname
+	if err := unix.Uname(&u); err != nil {
+		return false, "", fmt.Errorf("uname failed: %w", err)
+	}
+	rel := unix.ByteSliceToString(u.Release[:])
+	var a, b int
+	if _, err := fmt.Sscanf(rel, "%d.%d", &a, &b); err != nil {
+		return false, rel, fmt.Errorf("cannot parse kernel release %s", rel)
+	}
+	return a > maj || (a == maj && b >= min), rel, nil
 }
 
 func Load(opts Options) (*Kernel, error) {
@@ -227,6 +236,15 @@ func (k *Kernel) Attach() (attached []string, failed map[string]error) {
 	}
 	for name, p := range k.sched {
 		progs[name] = p
+	}
+	// Before 5.11 block_rq_insert/issue pass (q, rq): the program would key
+	// requests by the queue pointer and never match a completion, so block
+	// latency would vanish without an error. Report them as unsupported.
+	if ok, rel, err := kernelAtLeast(5, 11); err == nil && !ok {
+		for _, name := range []string{"block_rq_insert", "block_rq_issue"} {
+			failed[name] = fmt.Errorf("kernel %s < 5.11: tracepoint arguments are (q, rq); block latency is not recorded", rel)
+			delete(progs, name)
+		}
 	}
 	for name, p := range progs {
 		l, err := link.AttachTracing(link.TracingOptions{Program: p})

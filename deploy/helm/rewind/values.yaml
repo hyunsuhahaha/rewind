@@ -72,7 +72,25 @@ service:
 auth:
   existingSecret: ""
   readTokenKey: read-token        # required to read the API / dashboard / metrics remotely
-  controlTokenKey: control-token  # required to change controls or trigger remotely
+  controlTokenKey: control-token  # required to change controls, trigger or reanalyze
+  # Without existingSecret: generate a control token (Secret
+  # <release>-control-token, kept across upgrades). With a token set, every
+  # change needs it, loopback included: with hostNetwork, loopback is shared
+  # with every hostNetwork pod and every local user of the node. The
+  # dashboard then shows controls read-only; change them with
+  #   rewind console --agent node=http://...,<token file>
+  # or curl -H "Authorization: Bearer $(kubectl -n kube-system get secret \
+  #   rewind-control-token -o jsonpath='{.data.control-token}' | base64 -d)"
+  # false: loopback clients may change controls without a token (lab only).
+  generateControlToken: true
+
+# Host names (besides IP literals and localhost) the API accepts in the Host
+# header: a DNS-rebinding guard. Add the names clients use, e.g. node names.
+allowHosts: []
+
+# Go soft memory limit, below resources.limits.memory: the GC works harder
+# before the container is OOM-killed (losing the in-memory history).
+goMemLimit: 200MiB
 
 tolerations:
   - operator: Exists

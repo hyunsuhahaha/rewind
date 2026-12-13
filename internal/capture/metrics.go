@@ -108,7 +108,7 @@ func (c collector) Collect(ch chan<- prometheus.Metric) {
 	gauge(descGov, float64(r.govLevel))
 	r.mu.Unlock()
 	ready := 0.0
-	if h := r.collectionHealth.Load(); h != nil {
+	if h := r.Readiness(); h != nil {
 		if h.Ready {
 			ready = 1
 		}
