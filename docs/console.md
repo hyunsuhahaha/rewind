@@ -58,6 +58,7 @@ rewind console --agent node-a=http://10.0.0.11:9090,/etc/rewind/a.token \
 | 위협 | 대응 |
 |---|---|
 | 같은 네트워크의 누군가가 수집을 꺼서 흔적을 지움 | 상태를 바꾸는 요청(controls, 수동 trigger)은 `--control-token-file`이 있으면 Bearer 토큰이 필요하다(상수 시간 비교). 토큰이 없으면 **loopback 클라이언트만** 변경할 수 있다. 기본 listen 주소 127.0.0.1이 신뢰 경계다. 토큰 없이 loopback 밖에서 listen하면 시작할 때 경고한다 |
+| 네트워크에서 API를 읽어 노드의 프로세스 목록·명령 이름·소켓 테이블·번들을 수집 | `--read-token-file`이 있으면 loopback 밖의 클라이언트는 모든 요청(대시보드, API, `/metrics`)에 조회 토큰 또는 제어 토큰이 필요하다. `/readyz`만 kubelet용으로 열려 있다. Helm 차트는 기본 listen을 127.0.0.1로 두고(`kubectl port-forward`로 접속), 0.0.0.0으로 열 때는 `auth.existingSecret`으로 두 토큰을 마운트한다. 조회 토큰으로는 설정을 바꿀 수 없다 |
 | 토큰 파일 유출 | 그룹이나 다른 사용자가 읽을 수 있는 권한(mode & 077)이면 시작을 거부한다. 16자 미만 토큰도 거부한다 |
 | 브라우저를 통한 CSRF (운영자가 악성 페이지를 열었을 때 loopback API 호출) | 다른 Origin 헤더는 403으로 거부한다. 변경 API는 `application/json` 본문을 요구한다. 다른 출처의 페이지가 이를 보내려면 CORS preflight가 필요한데, 서버는 preflight에 응답하지 않는다. 브라우저는 다른 사이트 요청에 Authorization 헤더를 붙이지 않는다 |
 | 변경 이력 조작 또는 부인 | 변경 전에 append-only 감사 로그를 fsync한다. actor와 reason이 필수다. 번들 manifest에 그 시점의 controls가 남는다 |

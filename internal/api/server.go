@@ -4,11 +4,13 @@
 package api
 
 import (
+	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -46,6 +48,10 @@ type Server struct {
 	Log      *slog.Logger
 	// Token, if set, is required (Bearer) for state-changing requests.
 	Token string
+	// ReadToken, if set, is required (Bearer) from non-loopback clients for
+	// every request except /readyz: bundles hold process lists, command
+	// names and socket tables of the whole node.
+	ReadToken string
 
 	mu    sync.Mutex
 	cache map[string]any
@@ -79,7 +85,34 @@ func (s *Server) Handler() http.Handler {
 		errJSON(w, http.StatusNotFound, "no such endpoint")
 	})
 	mux.Handle("GET /", UI())
-	return secHeaders(mux)
+	return secHeaders(readGuard(mux, s.ReadToken, s.Token))
+}
+
+// readGuard requires the read (or control) token from non-loopback clients.
+// Loopback stays open so `kubectl port-forward` and node-local tools work.
+func readGuard(h http.Handler, read, control string) http.Handler {
+	if read == "" {
+		return h
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/readyz" || isLoopbackRemote(r) {
+			h.ServeHTTP(w, r)
+			return
+		}
+		got := []byte(r.Header.Get("Authorization"))
+		if subtle.ConstantTimeCompare(got, []byte("Bearer "+read)) == 1 ||
+			(control != "" && subtle.ConstantTimeCompare(got, []byte("Bearer "+control)) == 1) {
+			h.ServeHTTP(w, r)
+			return
+		}
+		errJSON(w, http.StatusUnauthorized, "missing or wrong bearer token")
+	})
+}
+
+func isLoopbackRemote(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	ip := net.ParseIP(host)
+	return err == nil && ip != nil && ip.IsLoopback()
 }
 
 // UI serves the embedded dashboard (SPA: unknown paths get index.html).

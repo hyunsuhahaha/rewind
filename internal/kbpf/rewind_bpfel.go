@@ -31,7 +31,7 @@ type rewindRwConfig struct {
 	TcpStateSampleN uint32
 	EnabledMask     uint32
 	FocusTgid       uint32
-	Pad             uint32
+	TcpRetxSampleN  uint32
 	FocusCgroup     uint64
 }
 

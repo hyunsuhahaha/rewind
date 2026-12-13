@@ -35,14 +35,30 @@ priorityClassName: system-node-critical
 # every netns that has a process (pods included) either way; with
 # hostNetwork the host's own netns is its own and read with the BPF tcp
 # iterator (listener backlog sizes, TIME_WAIT), otherwise through
-# /proc/1/net like a pod's. Cost: the HTTP API then listens on the node's
-# address; restrict it with agent.listen.
+# /proc/1/net like a pod's. Cost: the HTTP API shares the node's network
+# stack, so service.listen decides who can reach it.
 hostNetwork: true
 
 service:
   port: 9090
-  # bind address of the HTTP API (with hostNetwork: an address of the node)
-  listen: 0.0.0.0
+  # Bind address of the HTTP API. The API exposes the node's process list,
+  # command names, socket tables and incident bundles.
+  # - 127.0.0.1 (default): node-local only. Reach the dashboard with
+  #   `kubectl -n <ns> port-forward pod/<rewind-pod> 9090`.
+  # - 0.0.0.0 (or a node address): reachable from the network. Set
+  #   auth.existingSecret so non-loopback clients need a bearer token, and
+  #   restrict the port with a NetworkPolicy / firewall.
+  listen: 127.0.0.1
+
+# Bearer tokens, read from an existing Secret (keys below). Loopback clients
+# (port-forward) need none; /readyz is always open for the kubelet.
+#   kubectl -n kube-system create secret generic rewind-auth \
+#     --from-literal=read-token=$(openssl rand -hex 32) \
+#     --from-literal=control-token=$(openssl rand -hex 32)
+auth:
+  existingSecret: ""
+  readTokenKey: read-token        # required to read the API / dashboard / metrics remotely
+  controlTokenKey: control-token  # required to change controls or trigger remotely
 
 tolerations:
   - operator: Exists
