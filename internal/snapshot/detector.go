@@ -87,6 +87,15 @@ func NewDetector() *Detector {
 		BaselineGap: 15e9, Window: 120e9, MinBaseline: 5}
 }
 
+// Rearm re-arms a state rule whose trigger was not accepted (see
+// trigger.Engine.Rearm). A streak still at or above Consecutive fires on the
+// next keyframe that stays above threshold.
+func (d *Detector) Rearm(name string) {
+	if _, ok := d.armed[name]; ok {
+		d.armed[name] = true
+	}
+}
+
 // counters: per-interval counts whose normal value is zero; compared as is.
 var detCounters = map[string]bool{iOOM: true, iCgOOM: true, iListenOvf: true, iKmsgErr: true}
 

@@ -386,6 +386,20 @@ func ComputeScope(trigType string, iterate func(fn func(r event.Record))) Scope 
 	return sc
 }
 
+// Rearm re-arms a rule whose trigger the recorder could not accept (an
+// incident of another kind was capturing, persisting or cooling down). Without
+// it the rule would stay disarmed until its signal cleared, so a second fault
+// that starts during cooldown and never subsides would never get a bundle.
+// The consecutive-above count is kept: a signal still above threshold fires
+// on the next evaluation.
+func (e *Engine) Rearm(name string) {
+	for i := range e.policy.Rules {
+		if e.policy.Rules[i].Name == name {
+			e.state[i].armed = true
+		}
+	}
+}
+
 // SetRule changes a rule at runtime (operator console). A disabled rule keeps
 // its learned baseline but does not learn while disabled; on re-enable it is
 // re-armed with its consecutive counters reset so stale counts cannot fire it.

@@ -64,11 +64,12 @@ REWIND의 접근:
 | 디스크 포화 | disk | util 100%, 큐 98–104 (0.01) |
 | TCP 손실 | netstat | 재전송 62–81 /s (0) |
 | CLOSE_WAIT 누수 | socket | 300 (0) |
-| listen 큐 넘침 | netstat · socket | overflow 6,290건, 가득 찬 listen 큐 1개 |
+| listen 큐 넘침 | netstat · socket | overflow 6,290건⁴, 가득 찬 listen 큐 1개 |
 | fork 폭주 | cgroup · process | pids 한도 99.8%, 프로세스 32 → 431 |
 | dentry 폭증 | slab · memory | dentry 캐시 +238–706 MB |
 
 - 10종 모두 2회 검출
+- ⁴ 이 값은 `ListenOverflows`와 `ListenDrops`를 더한 것이라 overflow 1건을 2번 센 값(실제 약 절반). 이후 `ListenDrops`만 세도록 수정, 재측정 전
 - 대조군 오탐: 3회 중 1회 `listen_overflows` = 1 (실제 커널 drop 1건)
 - interrupts·limits: 원인을 짚은 시나리오 없음 → 트리거 시점에만 수집
 
