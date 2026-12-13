@@ -90,9 +90,7 @@ int dump_cgroup(struct bpf_iter__cgroup *ctx)
 	__builtin_memset(r, 0, sizeof(*r));
 
 	r->id = BPF_CORE_READ(cgrp, kn, id);
-	/* parent_id is reserved, not consumed by userspace. Do not read kernfs'
-	 * private parent link: it was renamed to __parent in newer kernels and
-	 * made an otherwise usable iterator fail CO-RE relocation entirely. */
+	r->parent_id = BPF_CORE_READ(cgrp, kn, parent, id);
 	r->level = BPF_CORE_READ(cgrp, level);
 
 	struct cgroup_subsys_state *css;
