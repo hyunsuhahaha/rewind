@@ -62,7 +62,7 @@ type Summary struct {
 	Keyframes     int         `json:"keyframes"`
 	MedianGapNs   uint64      `json:"median_interval_ns"`
 	MaxSkewNs     uint64      `json:"max_read_skew_ns"`
-	Baseline      *View       `json:"baseline,omitempty"` // oldest keyframe in the bundle
+	Baseline      *View       `json:"baseline,omitempty"` // second-oldest keyframe, with rates over the first pair (the oldest alone when there is one)
 	AtTrigger     *View       `json:"at_trigger,omitempty"`
 	NewProcesses  []ProcRate  `json:"new_processes"`  // present at trigger, absent at baseline
 	GoneProcesses []ProcRate  `json:"gone_processes"` // present at baseline, absent at trigger

@@ -43,6 +43,10 @@ type Rule struct {
 	Enabled bool    `json:"enabled"`
 }
 
+// MaxBaselineRise: how far above the current baseline quantile one learned
+// value may go while the signal is above the clear level (see Evaluate).
+const MaxBaselineRise = 0.02
+
 type Policy struct {
 	Rules []Rule `json:"rules"`
 }
@@ -265,6 +269,13 @@ func (e *Engine) Evaluate(s sampler.Sample) []Trigger {
 				st.below++
 			}
 			if valid && st.armed {
+				// below the clear level the baseline learns freely; between it
+				// and the threshold (a slow-onset incident looks like this) a
+				// value may raise the baseline by at most MaxBaselineRise, so
+				// the threshold cannot ratchet up ahead of a creeping signal
+				if base > 0 && v >= thr*r.ClearRatio {
+					v = min(v, base*(1+MaxBaselineRise))
+				}
 				st.learn(v, r.BaselineWindow)
 			}
 		}

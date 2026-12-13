@@ -380,23 +380,25 @@ func rates(a, b *Keyframe, t tops) map[string]float64 {
 			var busy, total, iow, wait float64
 			for i := range sb.PerCPU {
 				x, y := sa.PerCPU[i], sb.PerCPU[i]
-				tot := func(c CPUStat) float64 {
-					return float64(c.User + c.Nice + c.System + c.Idle + c.IOWait + c.IRQ + c.SoftIRQ + c.Steal)
+				tot := func(c CPUStat) uint64 {
+					return c.User + c.Nice + c.System + c.Idle + c.IOWait + c.IRQ + c.SoftIRQ + c.Steal
 				}
-				t := tot(y) - tot(x)
-				idle := float64(y.Idle-x.Idle) + float64(y.IOWait-x.IOWait)
+				// iowait may go backwards (proc(5)); idle+iowait together
+				// do not, so busy is derived from the sum and iowait is capped by it
+				t := ud(tot(x), tot(y))
+				idle := math.Min(ud(x.Idle+x.IOWait, y.Idle+y.IOWait), t)
 				busy += t - idle
 				total += t
-				iow += float64(y.IOWait - x.IOWait)
-				wait += float64(y.WaitNs - x.WaitNs)
+				iow += math.Min(ud(x.IOWait, y.IOWait), idle)
+				wait += ud(x.WaitNs, y.WaitNs)
 			}
 			if total > 0 {
 				r[iCPUUtil] = 100 * busy / total
 				r[iIOWait] = 100 * iow / total
 			}
 			r[iRunWait] = wait / 1e6 / dt / float64(len(sb.PerCPU))
-			r[iForks] = float64(sb.Forks-sa.Forks) / dt
-			r[iCtx] = float64(sb.Ctxt-sa.Ctxt) / dt
+			r[iForks] = ud(sa.Forks, sb.Forks) / dt
+			r[iCtx] = ud(sa.Ctxt, sb.Ctxt) / dt
 		}
 	}
 	if ma, ok := comp[MemState](a, "memory"); ok {
@@ -421,13 +423,13 @@ func rates(a, b *Keyframe, t tops) map[string]float64 {
 				if !ok {
 					continue
 				}
-				u := float64(y.IOMs-x.IOMs) / (dt * 1000) * 100
+				u := ud(x.IOMs, y.IOMs) / (dt * 1000) * 100
 				if u > util {
 					util, busiest = u, y.Name
-					q = float64(y.WeightedMs-x.WeightedMs) / (dt * 1000)
-					ios := float64(y.Reads + y.Writes - x.Reads - x.Writes)
+					q = ud(x.WeightedMs, y.WeightedMs) / (dt * 1000)
+					ios := ud(x.Reads+x.Writes, y.Reads+y.Writes)
 					if ios > 0 {
-						await = float64(y.ReadMs+y.WriteMs-x.ReadMs-x.WriteMs) / ios
+						await = ud(x.ReadMs+x.WriteMs, y.ReadMs+y.WriteMs) / ios
 					} else {
 						await = 0
 					}
@@ -492,14 +494,16 @@ func rates(a, b *Keyframe, t tops) map[string]float64 {
 			r[iListenOvf] = lo
 			t.set(iListenOvf, topOf(loBy, false, topN))
 			t.set(iRetrans, topOf(retrBy, false, topN))
-			r[iUDPErr] = float64(nb.UDP["RcvbufErrors"] - na.UDP["RcvbufErrors"])
-			var drop float64
-			for i := range nb.Softnet {
-				if i < len(na.Softnet) {
-					drop += float64(nb.Softnet[i][1] - na.Softnet[i][1])
+			r[iUDPErr] = cdelta(na.UDP, nb.UDP, "RcvbufErrors")
+			// softnet_stat has one row per online CPU: rows shift when a CPU
+			// goes offline, so rows are only compared when the count matches
+			if len(na.Softnet) == len(nb.Softnet) {
+				var drop float64
+				for i := range nb.Softnet {
+					drop += ud(na.Softnet[i][1], nb.Softnet[i][1])
 				}
+				r[iSoftnetDrp] = drop
 			}
-			r[iSoftnetDrp] = drop
 		}
 	}
 	if ca, ok := comp[[]CgroupStat](a, "cgroup"); ok {
@@ -531,7 +535,9 @@ func rates(a, b *Keyframe, t tops) map[string]float64 {
 					// OOM kills / throttling
 					continue
 				}
-				if p := float64(y.NrPeriods - x.NrPeriods); p > 0 {
+				// at least minThrottlePeriods enforcement periods: an idle pod
+				// with a limit runs 1 period and, if throttled in it, reads 100%
+				if p := float64(y.NrPeriods - x.NrPeriods); p >= minThrottlePeriods {
 					v := 100 * float64(y.NrThrottled-x.NrThrottled) / p
 					thr = math.Max(thr, v)
 					put(iThrottle, y.Path, v)
@@ -762,13 +768,24 @@ func Compare(kfs []*Keyframe, baseEnd uint64, at *Keyframe) []Indicator {
 			pid   uint32
 			start uint64
 		}
+		// growth from the first keyframe each process appears in: a process
+		// started after the baseline began (a rollout) is not all growth,
+		// and one seen only at the trigger has no growth to measure
 		was := map[pk]uint64{}
-		for _, p := range base[0].Processes {
-			was[pk{p.PID, p.StartNs}] = p.RSSBytes
+		for _, k := range base {
+			for _, p := range k.Processes {
+				if _, ok := was[pk{p.PID, p.StartNs}]; !ok {
+					was[pk{p.PID, p.StartNs}] = p.RSSBytes
+				}
+			}
 		}
 		grow := map[string]float64{}
 		for _, p := range at.Processes {
-			g := float64(p.RSSBytes) - float64(was[pk{p.PID, p.StartNs}])
+			w, ok := was[pk{p.PID, p.StartNs}]
+			if !ok {
+				continue
+			}
+			g := float64(p.RSSBytes) - float64(w)
 			if g > 0 {
 				grow[fmt.Sprintf("%s (pid %d)", p.Comm, p.PID)] = g / (1 << 20)
 			}
@@ -988,6 +1005,18 @@ func cgroupRecreated(x, y CgroupStat) bool {
 	return y.CPUUsageUs < x.CPUUsageUs || y.NrPeriods < x.NrPeriods || y.NrThrottled < x.NrThrottled ||
 		y.OOMKill < x.OOMKill || y.MemMaxEvents < x.MemMaxEvents || y.MemHighEvents < x.MemHighEvents ||
 		y.CPUPressureUs < x.CPUPressureUs || y.MemPressureUs < x.MemPressureUs || y.IOPressureUs < x.IOPressureUs
+}
+
+// minThrottlePeriods: fewest CFS periods (100 ms by default) between two
+// keyframes for a throttled share to count.
+const minThrottlePeriods = 5
+
+// ud: delta of a cumulative counter, 0 if it went backwards (reset, wrap)
+func ud(a, b uint64) float64 {
+	if b < a {
+		return 0
+	}
+	return float64(b - a)
 }
 
 func cdelta(a, b map[string]uint64, k string) float64 {

@@ -27,7 +27,7 @@ func TestReadinessRequiresSuccessfulCollection(t *testing.T) {
 		{"collected", &capture.CollectionHealth{Ready: true}, 200},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := (&Server{Live: readinessLive{health: tc.health}}).Handler()
+			h := (&Server{AllowedHosts: testHosts, Live: readinessLive{health: tc.health}}).Handler()
 			for _, path := range []string{"/readyz", "/api/status"} {
 				r := httptest.NewRecorder()
 				h.ServeHTTP(r, httptest.NewRequest("GET", path, nil))
@@ -46,7 +46,7 @@ func TestReadinessRequiresSuccessfulCollection(t *testing.T) {
 // Unknown API paths must 404 as JSON rather than fall through to the SPA:
 // the dashboard probes /api/fleet to decide whether it runs in a console.
 func TestUnknownAPIPathIs404JSON(t *testing.T) {
-	h := (&Server{Root: t.TempDir()}).Handler()
+	h := (&Server{AllowedHosts: testHosts, Root: t.TempDir()}).Handler()
 	for _, p := range []string{"/api/fleet", "/api/nope/deeper"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))

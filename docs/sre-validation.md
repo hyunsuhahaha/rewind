@@ -122,3 +122,40 @@
 | 무장애 대조 | 캡처 0 | - | - |
 
 - 번들 검증 8/8 통과. 기본 권한에서 소켓 지표 detail에 "ID 없는 소켓 415/795개, 하한값"이 표시됨
+
+## 4차: 독립 리뷰의 중간 9건·낮음 7건
+
+| 지적 | 수정 | 확인 |
+|---|---|---|
+| M1 governor가 tcp_state까지 줄임 | TCP 상태 전이는 governor 레벨 4까지 그대로 두고, 그 위에서만 줄임(`TCPProtectLevels`) | 단위 테스트 |
+| M2 새 프로세스 RSS 전체를 증가로 셈 | 기준 구간에서 처음 보인 시점부터 측정, 트리거 때만 보인 프로세스 제외 | 수정 전 코드: 롤아웃한 900 MB 프로세스가 1위(실패) |
+| M3 /proc/stat·softnet·UDP·디스크 언더플로 | 역행 카운터는 0, busy는 idle+iowait 합계로 계산, softnet은 CPU 수가 같을 때만 | 수정 전 코드: iowait 4.2e18 % (실패) |
+| M4 throttled %에 period 하한 없음 | CFS period 5개 이상일 때만 계산 | 수정 전 코드: 1/1 period = 100 % (실패) |
+| M5 readiness 의미 | 제어 루프·키프레임 신선도 검사, 키프레임 off는 ready+표시, 트리거 전용 컴포넌트 실패는 degraded만, `/livez` + livenessProbe | 실측 아래 |
+| M6 loopback 신뢰·DNS rebinding | Host 헤더 허용 목록(IP·localhost·`--allow-host`), 차트가 제어 토큰을 생성해 기본으로 요구 | 실측: 외부 Host 403, 토큰 없는 PATCH·trigger·reanalyze 401, 토큰 PATCH 200 |
+| M7 reanalyze 무인증·캐시 무제한 | reanalyze에 변경 가드와 동시 1개 제한, 캐시 상태 4개·전체 32개, 차트 `GOMEMLIMIT` | 단위 테스트 |
+| M8 5.8+ 주장 | 5.11 미만에서는 block insert/issue hook을 실패로 보고, gendisk를 CO-RE fallback(`q->disk`/`rq->rq_disk`)으로 읽음, README에 검증 커널 명시 | 커널 7.0 로드·attach 8/8. 5.x 커널은 미검증 |
+| M9 기준선 래칫 | clear 수준 위의 값은 기준선 +2 %까지만 학습 | 수정 전 코드: 임계값 28.8 → 96.5로 따라 올라 영영 미발동(실패) |
+| L1 선점 태스크 | `preempt`면 runnable로 처리 | BPF 재생성 |
+| L2 focus가 leaf만 비교 | 조상 cgroup까지 비교(최대 16단계) | 실측: Pod slice 지정 시 sched 177건 통과(수정 전 0건), 없는 id는 전부 걸러짐 |
+| L3 트리거 키프레임 고루틴 | 종료 시 기다린 뒤 수집기를 닫음 | 코드 |
+| L4 read token + scrape 어노테이션 | 토큰을 쓰면 어노테이션 생략 | `helm lint` |
+| L5 권한 | console.md에 "사실상 root" 명시 | - |
+| L6 Baseline 주석 | 실제 동작대로 수정 | - |
+| L7 증거의 양 | README에 "정확도 주장이 아님" 명시 | - |
+
+배포 검증에서 찾아 고친 것 두 가지:
+- 커널 6.15+에서 `kernfs_node.parent`가 `__parent`로 바뀌어 새 focus 코드가 검증기에서 거부됨(에이전트 CrashLoop). 두 이름을 CO-RE로 처리.
+- readiness가 시계를 먼저 읽고 수집 결과를 나중에 읽어, 그 사이 저장된 키프레임을 "없음"으로 판정(실행 중 2분에 7회 503, 회귀 스크립트 시간 초과). 수정 후 2분간 0회.
+
+### 장애 회귀 (차트 기본값: 생성된 제어 토큰, 각 2회)
+
+| 장애 | 감지 / 1위 정답 | 감지 시간 | 1위 판정 |
+|---|---|---|---|
+| CPU quota 제한 | 2/2 / 2/2 | 4.21–4.57 s | supported ×2 |
+| CLOSE_WAIT 누적 | 2/2 / 2/2 | 5.36–6.51 s | supported ×2 |
+| TCP 손실 15% | 2/2 / 2/2 | 2.34–2.62 s | supported ×2 |
+| CPU 경합 | 2/2 / 2/2 | 3.88–4.44 s | supported ×2 |
+| 무장애 대조 | 캡처 0 | - | - |
+
+번들 검증 8/8 통과. 3차와 비교해 감지·판정은 같고(CPU 경합은 weak 1회 → supported 2회), 회귀는 없음.

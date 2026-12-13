@@ -59,11 +59,16 @@ rewind console --agent node-a=http://10.0.0.11:9090,/etc/rewind/a.token \
 |---|---|
 | 같은 네트워크의 누군가가 수집을 꺼서 흔적을 지움 | 상태를 바꾸는 요청(controls, 수동 trigger)은 `--control-token-file`이 있으면 Bearer 토큰이 필요하다(상수 시간 비교). 토큰이 없으면 **loopback 클라이언트만** 변경할 수 있다. 기본 listen 주소 127.0.0.1이 신뢰 경계다. 토큰 없이 loopback 밖에서 listen하면 시작할 때 경고한다 |
 | 네트워크에서 API를 읽어 노드의 프로세스 목록·명령 이름·소켓 테이블·번들을 수집 | `--read-token-file`이 있으면 loopback 밖의 클라이언트는 모든 요청(대시보드, API, `/metrics`)에 조회 토큰 또는 제어 토큰이 필요하다. `/readyz`만 kubelet용으로 열려 있다. Helm 차트는 기본 listen을 127.0.0.1로 두고(`kubectl port-forward`로 접속), 0.0.0.0으로 열 때는 `auth.existingSecret`으로 두 토큰을 마운트한다. 조회 토큰으로는 설정을 바꿀 수 없다 |
+| 같은 노드의 hostNetwork 파드·로컬 사용자 (loopback 공유) | hostNetwork에서는 노드의 loopback을 모든 hostNetwork 파드와 노드의 로컬 사용자가 함께 쓴다. 그래서 Helm 차트는 `auth.existingSecret`이 없으면 제어 토큰을 생성해(`<release>-control-token` Secret, 업그레이드 간 유지) 기본으로 요구한다. 토큰이 있으면 loopback도 예외가 아니다. 대시보드의 controls는 읽기 전용이 되고, 변경은 콘솔이나 토큰을 붙인 curl로 한다. 조회는 여전히 loopback에 열려 있다(`--read-token-file`로 막을 수 있음) |
+| DNS rebinding (공격자 도메인을 127.0.0.1로 바꿔 브라우저가 loopback API를 같은 출처로 호출) | Host 헤더가 IP 리터럴, `localhost`, `--allow-host`에 등록한 이름이 아니면 모든 요청을 403으로 거부한다(에이전트·콘솔·serve 공통). 이 공격에서는 Origin과 Host가 같고 출발지가 loopback이라 다른 검사를 모두 통과한다 |
+| 무거운 요청 반복으로 에이전트 CPU·메모리 고갈 (CPU limit 없음) | `POST /reanalyze`는 변경 요청과 같은 가드를 거치고 한 번에 하나만 실행한다(동시 요청은 429). 번들 상태 캐시는 상태 4개·전체 32개로 제한한다. 차트는 `GOMEMLIMIT`(200 MiB, limit 256 MiB)을 설정한다 |
 | 토큰 파일 유출 | 그룹이나 다른 사용자가 읽을 수 있는 권한(mode & 077)이면 시작을 거부한다. 16자 미만 토큰도 거부한다 |
 | 브라우저를 통한 CSRF (운영자가 악성 페이지를 열었을 때 loopback API 호출) | 다른 Origin 헤더는 403으로 거부한다. 변경 API는 `application/json` 본문을 요구한다. 다른 출처의 페이지가 이를 보내려면 CORS preflight가 필요한데, 서버는 preflight에 응답하지 않는다. 브라우저는 다른 사이트 요청에 Authorization 헤더를 붙이지 않는다 |
 | 변경 이력 조작 또는 부인 | 변경 전에 append-only 감사 로그를 fsync한다. actor와 reason이 필수다. 번들 manifest에 그 시점의 controls가 남는다 |
 | 잘못된 설정으로 관찰자 효과 폭주 | 제어 가능한 항목은 모두 비용을 측정했다(실험 E/F/H/I/K). 커널 쪽 상한(governor, 이벤트율 예산)은 controls와 무관하게 항상 동작한다 |
 | 콘솔 침해 시 전체 노드 제어 | 콘솔도 같은 토큰과 loopback 규칙으로 보호한다. 에이전트별 토큰을 분리할 수 있다. 콘솔이 바꿀 수 있는 것은 "무엇을 관측할지"뿐이다. 임의 명령, 장애 주입, 파일 접근 경로는 없다 |
+
+권한: 차트는 `privileged: false`이지만 `CAP_BPF`+`CAP_PERFMON`+`hostPID`면 `bpf_probe_read_kernel`로 커널 메모리를 읽을 수 있어 **사실상 노드 root와 같은 권한**이다(`podNetnsIterator`는 여기에 SYS_ADMIN을 더한다). 에이전트 이미지와 배포 경로의 무결성이 곧 노드의 무결성이다.
 
 남은 위험: 토큰은 평문 HTTP로 전송된다. 노드 간 통신은 TLS 종단(사이드카, 서비스 메시)이나 사설망 안에서 쓰는 것을 전제로 한다. 내장 TLS는 아직 없다.
 

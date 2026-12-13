@@ -113,8 +113,15 @@ func (p Policy) mask() uint32 {
 	return m
 }
 
+// TCPProtectLevels: governor levels that coarsen every other source before
+// TCP state transitions are touched. Socket reconstruction replays these
+// transitions: a dropped CLOSE leaves a closed socket in the table, so they
+// are thinned last (levels above this, 1/(N*4^(L-TCPProtectLevels))).
+const TCPProtectLevels = 4
+
 // Kernel converts a mode config to the kernel struct, coarsened by the
-// governor level L: thresholds x2^L, sampling 1/(N*4^L), retransmits 1/4^L.
+// governor level L: thresholds x2^L, sampling 1/(N*4^L), retransmits 1/4^L,
+// TCP state transitions only above TCPProtectLevels.
 func (p Policy) Kernel(mc ModeConfig, level int) kbpf.Config {
 	scaleT := func(us uint64) uint64 {
 		ns := us * 1000
@@ -126,20 +133,21 @@ func (p Policy) Kernel(mc ModeConfig, level int) kbpf.Config {
 		}
 		return min(ns<<level, uint64(time.Second))
 	}
-	scaleN := func(n uint32) uint32 {
-		if n == 0 || level == 0 {
+	scaleAt := func(n uint32, l int) uint32 {
+		if n == 0 || l <= 0 {
 			return n
 		}
-		v := uint64(n) << (2 * level)
+		v := uint64(n) << (2 * l)
 		if v > 1_000_000 {
 			return 0
 		}
 		return uint32(v)
 	}
+	scaleN := func(n uint32) uint32 { return scaleAt(n, level) }
 	return kbpf.Config{
 		SchedThreshNs: scaleT(mc.SchedThresholdUs), SchedSampleN: scaleN(mc.SchedSampleN),
 		BlockThreshNs: scaleT(mc.BlockThresholdUs), BlockSampleN: scaleN(mc.BlockSampleN),
-		TcpStateSampleN: scaleN(mc.TCPStateSampleN), EnabledMask: p.mask(),
+		TcpStateSampleN: scaleAt(mc.TCPStateSampleN, level-TCPProtectLevels), EnabledMask: p.mask(),
 		// retransmits have no threshold: every one is recorded at level 0,
 		// 1 in 4^L under the governor (the seen counter stays exact)
 		TcpRetxSampleN: scaleN(1),

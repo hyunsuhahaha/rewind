@@ -71,6 +71,7 @@ func agent(args []string, log *slog.Logger) int {
 	dir := fs.String("bundle-dir", "/var/lib/rewind/bundles", "incident bundle directory")
 	listen := fs.String("listen", "127.0.0.1:9090", "API / metrics / dashboard listen address")
 	tokenFile := fs.String("control-token-file", "", "file holding the bearer token required to change controls or trigger; without it only loopback clients may")
+	allowHosts := fs.String("allow-host", "", "comma-separated host names accepted in the Host header besides IP literals and localhost (DNS-rebinding guard)")
 	readTokenFile := fs.String("read-token-file", "", "file holding the bearer token required from non-loopback clients to read the API, dashboard and metrics (/readyz stays open)")
 	policyPath := fs.String("policy", "", "capture policy JSON (defaults built in)")
 	ringMB := fs.Int("ringbuf-mb", 8, "BPF ring buffer size (MiB, power of two)")
@@ -148,7 +149,7 @@ func agent(args []string, log *slog.Logger) int {
 			log.Warn("listening beyond loopback without --read-token-file: any client that reaches this address can read process lists, socket tables and bundles", "listen", *listen)
 		}
 	}
-	srv := (&api.Server{Root: *dir, Live: rec, Registry: reg, Log: log, Token: token, ReadToken: readTok}).Serve(*listen)
+	srv := (&api.Server{Root: *dir, Live: rec, Registry: reg, Log: log, Token: token, ReadToken: readTok, AllowedHosts: splitList(*allowHosts)}).Serve(*listen)
 	log.Info("rewind agent running", "listen", *listen, "bundles", *dir, "policy", pol.Version, "trigger_policy", pol.Trigger.Version(), "continuous", *dump != "")
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -254,6 +255,16 @@ func check() int {
 	return 1
 }
 
+func splitList(s string) []string {
+	var out []string
+	for _, v := range strings.Split(s, ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
 func readToken(path string) (string, error) {
 	if path == "" {
 		return "", nil
@@ -300,6 +311,7 @@ func consoleCmd(args []string, log *slog.Logger) int {
 	fs.Var(&agents, "agent", "managed agent as name=http://host:port[,token-file] (repeatable)")
 	listen := fs.String("listen", "127.0.0.1:9092", "console listen address")
 	tokenFile := fs.String("token-file", "", "bearer token required for console changes (else loopback only)")
+	consoleHosts := fs.String("allow-host", "", "comma-separated host names accepted in the Host header besides IP literals and localhost")
 	dir := fs.String("audit-dir", "/var/lib/rewind/console", "console audit log directory")
 	_ = fs.Parse(args)
 	if len(agents) == 0 {
@@ -321,7 +333,7 @@ func consoleCmd(args []string, log *slog.Logger) int {
 		return 1
 	}
 	c.Token = token
-	srv := &http.Server{Addr: *listen, Handler: api.SecHeaders(c.Handler(api.UI())), ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{Addr: *listen, Handler: api.SecHeaders(api.HostGuard(c.Handler(api.UI()), splitList(*consoleHosts))), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Error("console listen", "err", err)
