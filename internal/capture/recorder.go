@@ -85,16 +85,16 @@ type Adaptation struct {
 }
 
 type IncidentRecord struct {
-	ID              string  `json:"id"`
-	TriggerType     string  `json:"trigger_type"`
-	TriggerWall     string  `json:"trigger_wall"`
-	State           string  `json:"state"` // capturing | persisting | persisted | failed | skipped_low_disk
-	Dir             string  `json:"dir,omitempty"`
-	Error           string  `json:"error,omitempty"`
-	CaptureSeconds  float64 `json:"capture_seconds"`
-	PersistSeconds  float64 `json:"persist_seconds"`
-	BundleBytes     int64   `json:"bundle_bytes"`
-	DetectLatencyS  float64 `json:"detect_latency_s,omitempty"`
+	ID             string  `json:"id"`
+	TriggerType    string  `json:"trigger_type"`
+	TriggerWall    string  `json:"trigger_wall"`
+	State          string  `json:"state"` // capturing | persisting | persisted | failed | skipped_low_disk
+	Dir            string  `json:"dir,omitempty"`
+	Error          string  `json:"error,omitempty"`
+	CaptureSeconds float64 `json:"capture_seconds"`
+	PersistSeconds float64 `json:"persist_seconds"`
+	BundleBytes    int64   `json:"bundle_bytes"`
+	DetectLatencyS float64 `json:"detect_latency_s,omitempty"`
 }
 
 type incident struct {
@@ -157,33 +157,34 @@ type Recorder struct {
 	startMono     uint64
 
 	received, malformed, queueDropped, dumpWritten atomic.Uint64
-	incidentsTotal, persistFailures             atomic.Uint64
-	lastCaptureSec, lastPersistSec             atomic.Value
-	lastBundleBytes                            atomic.Int64
+	incidentsTotal, persistFailures                atomic.Uint64
+	lastCaptureSec, lastPersistSec                 atomic.Value
+	lastBundleBytes                                atomic.Int64
 
 	manualCh    chan manualReq
 	persistDone chan persistResult
 	dumpCh      chan []byte
 	dumpWG      sync.WaitGroup
 
-	kfStore    *snapshot.Store
-	det        *snapshot.Detector // state rules on periodic keyframes
-	kfNS       atomic.Pointer[[]snapshot.NetNSRef] // namespaces of the last process table
-	kfNSCost   atomic.Pointer[snapshot.NetNSCost]
+	kfStore  *snapshot.Store
+	det      *snapshot.Detector                  // state rules on periodic keyframes
+	kfNS     atomic.Pointer[[]snapshot.NetNSRef] // namespaces of the last process table
+	kfNSCost atomic.Pointer[snapshot.NetNSCost]
 	// last two keyframes, for the console's node view (nodeview.go)
-	viewMu             sync.Mutex
-	viewPrev, viewCur  *snapshot.Keyframe
-	kfCol      snapshot.Collector
-	kfIter     *snapshot.Iter
-	kfMethod   string
-	kfNote     string
-	kfLast     *snapshot.Keyframe // taken this tick; feeds the sampler
-	kfLastCost atomic.Value       // keyframeCost
-	kfTaken    atomic.Uint64
-	kfMu       sync.Mutex // collectors reuse read buffers: one keyframe at a time
-	kfOn       bool       // operator switch (guarded by kfMu)
-	compModes  map[string]string
-	comps      map[string]snapshot.Component
+	viewMu            sync.Mutex
+	viewPrev, viewCur *snapshot.Keyframe
+	kfCol             snapshot.Collector
+	kfIter            *snapshot.Iter
+	kfMethod          string
+	kfNote            string
+	kfLast            *snapshot.Keyframe // taken this tick; feeds the sampler
+	kfLastCost        atomic.Value       // keyframeCost
+	kfTaken           atomic.Uint64
+	kfMu              sync.Mutex // collectors reuse read buffers: one keyframe at a time
+	kfOn              bool       // operator switch (guarded by kfMu)
+	compModes         map[string]string
+	comps             map[string]snapshot.Component
+	collectionHealth  atomic.Pointer[CollectionHealth]
 
 	ctl    Controls // guarded by mu; written only by the Run goroutine
 	ctlLog *controlLog
@@ -724,7 +725,7 @@ func (r *Recorder) endCapture(reason string) {
 		RollingAtFreeze: inc.rollAtFreeze, RollingAtEnd: rollEnd, KernelWindowDeltas: deltas,
 		KernelAnomalies:   map[string]uint64{"sched_delay_over_10s_discarded": st[kbpf.StSchedAnomaly], "block_complete_without_issue": st[kbpf.StBlockNoIssue]},
 		UserspaceReceived: r.received.Load(), UserspaceMalformed: r.malformed.Load(), GovernorLevelEnd: r.govLevel,
-		Adaptations: append([]Adaptation{}, r.adaptations[min(inc.adaptStart, len(r.adaptations)):]...),
+		Adaptations:  append([]Adaptation{}, r.adaptations[min(inc.adaptStart, len(r.adaptations)):]...),
 		KernelPolicy: kp, MapMemoryBytes: r.k.MapMemory(), AgentRSSBytes: self.RSSBytes, AgentCPUSeconds: self.CPUSeconds,
 		AttachedHooks: r.attached, FailedHooks: r.attachFailed,
 	}
@@ -869,28 +870,38 @@ func (r *Recorder) Samples(n int) []sampler.Sample {
 // ---------------------------------------------------------------- status
 
 type Status struct {
-	State          State             `json:"state"`
-	Mode           string            `json:"mode"`
-	IncidentID     string            `json:"incident_id,omitempty"`
-	GovernorLevel  int               `json:"governor_level"`
-	UptimeSeconds  float64           `json:"uptime_seconds"`
-	Node           sysinfo.NodeInfo  `json:"node"`
-	Rolling        rolling.Stats     `json:"rolling"`
-	OldestAgeSec   float64           `json:"oldest_event_age_seconds"`
-	LastSample     *sampler.Sample   `json:"last_sample,omitempty"`
-	History        []IncidentRecord  `json:"incidents"`
-	Adaptations    []Adaptation      `json:"recent_adaptations"`
-	TriggerCounts  map[string]uint64 `json:"trigger_counts"`
-	AttachedHooks  []string          `json:"attached_hooks"`
-	FailedHooks    map[string]string `json:"failed_hooks"`
-	MapMemory      map[string]uint64 `json:"bpf_map_memlock_bytes"`
-	Received       uint64            `json:"userspace_events_received"`
-	QueueDropped   uint64            `json:"userspace_queue_dropped"`
-	Policy         Policy            `json:"policy"`
-	TriggerRules   []trigger.RuleStatus `json:"trigger_rules"`
-	SchedBackend   string            `json:"sched_backend"`
-	SchedBackendNote string          `json:"sched_backend_note,omitempty"`
-	Keyframes      *KeyframeStatus   `json:"keyframes,omitempty"`
+	Collection       *CollectionHealth    `json:"collection"`
+	State            State                `json:"state"`
+	Mode             string               `json:"mode"`
+	IncidentID       string               `json:"incident_id,omitempty"`
+	GovernorLevel    int                  `json:"governor_level"`
+	UptimeSeconds    float64              `json:"uptime_seconds"`
+	Node             sysinfo.NodeInfo     `json:"node"`
+	Rolling          rolling.Stats        `json:"rolling"`
+	OldestAgeSec     float64              `json:"oldest_event_age_seconds"`
+	LastSample       *sampler.Sample      `json:"last_sample,omitempty"`
+	History          []IncidentRecord     `json:"incidents"`
+	Adaptations      []Adaptation         `json:"recent_adaptations"`
+	TriggerCounts    map[string]uint64    `json:"trigger_counts"`
+	AttachedHooks    []string             `json:"attached_hooks"`
+	FailedHooks      map[string]string    `json:"failed_hooks"`
+	MapMemory        map[string]uint64    `json:"bpf_map_memlock_bytes"`
+	Received         uint64               `json:"userspace_events_received"`
+	QueueDropped     uint64               `json:"userspace_queue_dropped"`
+	Policy           Policy               `json:"policy"`
+	TriggerRules     []trigger.RuleStatus `json:"trigger_rules"`
+	SchedBackend     string               `json:"sched_backend"`
+	SchedBackendNote string               `json:"sched_backend_note,omitempty"`
+	Keyframes        *KeyframeStatus      `json:"keyframes,omitempty"`
+}
+
+// CollectionHealth describes evidence collection independently of process liveness.
+type CollectionHealth struct {
+	Ready    bool              `json:"ready"`
+	Degraded bool              `json:"degraded"`
+	Errors   map[string]string `json:"errors"`
+	Backends map[string]string `json:"backends"`
+	Disabled []string          `json:"disabled,omitempty"`
 }
 
 type KeyframeStatus struct {
@@ -910,6 +921,7 @@ func (r *Recorder) Status() Status {
 	defer r.mu.Unlock()
 	mode, _ := r.modeConfig()
 	s := Status{State: r.state, Mode: mode, GovernorLevel: r.govLevel, Node: r.node, Rolling: r.buf.Stats(),
+		Collection:    r.collectionHealth.Load(),
 		TriggerCounts: map[string]uint64{}, AttachedHooks: r.attached, FailedHooks: r.attachFailed,
 		SchedBackend: r.k.Backend, SchedBackendNote: r.k.BackendNote,
 		MapMemory: r.k.MapMemory(), Received: r.received.Load(), QueueDropped: r.queueDropped.Load(), Policy: r.cfg.Policy,

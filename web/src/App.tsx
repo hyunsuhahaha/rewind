@@ -81,6 +81,7 @@ interface LiveResp {
     rolling: { ring_bytes: number; ring_events: number; budget_bytes: number; owned_by_incident_bytes: number };
     userspace_events_received: number;
     node: { hostname: string; kernel_release: string };
+    collection?: { ready: boolean; degraded: boolean; errors: Record<string, string>; disabled?: string[] };
   };
 }
 
@@ -123,6 +124,12 @@ function LiveStatus() {
         T−{st.oldest_event_age_seconds.toFixed(0)}s
       </span>
       {st.governor_level > 0 && <span className="gov">GOVERNOR L{st.governor_level}</span>}
+      {st.collection && !st.collection.ready && (
+        <span className="badge bad" title={Object.entries(st.collection.errors).map(([name, error]) => `${name}: ${error}`).join("; ")}>
+          COLLECTION DEGRADED
+        </span>
+      )}
+      {!!st.collection?.disabled?.length && <span className="muted">collection off: {st.collection.disabled.join(", ")}</span>}
       <span className="muted mono">{st.node.hostname}</span>
       <button className="mark" onClick={trigger}>
         ● MARK INCIDENT

@@ -55,6 +55,7 @@ func (s *Server) Handler() http.Handler {
 	s.cache = map[string]any{}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/status", s.status)
+	mux.HandleFunc("GET /readyz", s.ready)
 	mux.HandleFunc("POST /api/trigger", s.trigger)
 	mux.HandleFunc("GET /api/node", s.nodeView)
 	mux.HandleFunc("GET /api/control", s.getControls)
@@ -138,6 +139,19 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"live": true, "status": s.Live.Status()})
+}
+
+func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
+	if s.Live == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ready": false, "reason": "no live recorder"})
+		return
+	}
+	h := s.Live.Status().Collection
+	code := http.StatusOK
+	if h == nil || !h.Ready {
+		code = http.StatusServiceUnavailable
+	}
+	writeJSON(w, code, h)
 }
 
 // nodeView: the node and its workloads (one per network namespace) from the
@@ -326,11 +340,11 @@ func (s *Server) eventDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	// related evidence: other events attributed to the same process identity
 	type rel struct {
-		Type   string  `json:"type"`
-		Count  int     `json:"count"`
-		MaxMs  float64 `json:"max_ms"`
-		First  string  `json:"first_wall"`
-		Last   string  `json:"last_wall"`
+		Type  string  `json:"type"`
+		Count int     `json:"count"`
+		MaxMs float64 `json:"max_ms"`
+		First string  `json:"first_wall"`
+		Last  string  `json:"last_wall"`
 	}
 	related := map[string]*rel{}
 	for _, p := range []string{"pre", "post"} {
@@ -354,7 +368,7 @@ func (s *Server) eventDetail(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"phase": ph, "event": target, "process_identity": map[string]any{
 			"pid": target.PID, "task_start_ns": target.TaskStartNs, "comm": target.Comm, "cgroup_id": target.CgroupID,
-			"note": "identity = (boot_id, pid, task_start_ns); pid alone may be reused",
+			"note":          "identity = (boot_id, pid, task_start_ns); pid alone may be reused",
 			"pid_semantics": target.PIDSemantics,
 		}, "related_events": related,
 	})
@@ -523,6 +537,10 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, kfRow{k.Seq, k.Ts(), k.Reason, k.SkewNs(), len(k.Processes), len(k.Sockets)})
 	}
 	socks, info := snapshot.SocketsAt(sd.kfs, sd.evs, at)
+	if m, err := bundle.ReadManifest(d); err == nil {
+		info.EventsLost = m.Loss.KernelLost["tcp_state"] + m.Loss.UserspaceDropped + m.Loss.PostBudgetDropped
+		info.EventsSampledOut = m.Loss.KernelSampledOut["tcp_state"]
+	}
 	states := map[string]int{}
 	for _, x := range socks {
 		states[snapshot.StateName(x.State)]++
@@ -539,6 +557,12 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 		limit = len(socks)
 	}
 	coverage := "complete"
+	if info.UntrackedSockets > 0 {
+		coverage = "partial: sockets without kernel identity retain keyframe state; event rows may overlap"
+	}
+	if info.EventsLost > 0 || info.EventsSampledOut > 0 {
+		coverage = "partial: TCP state events were lost or sampled out"
+	}
 	if info.BaseSeq == 0 {
 		coverage = "no keyframe before this instant"
 	} else {
@@ -551,7 +575,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"at_mono_ns": at, "keyframes": rows, "event_coverage_from_mono_ns": sd.evFirst, "tcp_state_events": len(sd.evs),
 		"recon": info, "coverage": coverage,
-		"sockets": map[string]any{"total": len(socks), "states": states, "rows": socks[:limit], "truncated": len(socks) > limit},
+		"sockets":   map[string]any{"total": len(socks), "states": states, "rows": socks[:limit], "truncated": len(socks) > limit},
 		"processes": snapshot.ViewAt(sd.kfs, at),
 	})
 }

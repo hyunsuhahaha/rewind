@@ -306,9 +306,10 @@ func (r *Recorder) initControls() {
 			m = "off"
 		}
 		if comp.Name == "cgroup" && comp.Backend != "bpf_iter" && m == "keyframe" {
-			// file walk costs ~120 us per cgroup (experiment K2): only at triggers
-			m = "trigger"
-			r.log.Warn("cgroup iterator unavailable: cgroup component falls back to cgroupfs at triggers only")
+			r.log.Warn("cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas")
+		}
+		if comp.Name == "kmsg" && os.Getenv("REWIND_KMSG_ENABLED") == "false" {
+			m = "off"
 		}
 		c.Components[comp.Name] = m
 	}
@@ -442,7 +443,22 @@ func (r *Recorder) ControlHistory(n int) []ControlChange { return r.ctlLog.histo
 
 // collectComponents adds node-state components to k per their modes.
 func (r *Recorder) collectComponents(k *snapshot.Keyframe) {
+	health := &CollectionHealth{Ready: true, Errors: map[string]string{}, Backends: map[string]string{}}
+	if prev := r.collectionHealth.Load(); prev != nil {
+		for name, reason := range prev.Errors {
+			health.Errors[name] = reason
+		}
+	}
+	delete(health.Errors, "tables")
+	if k.Error != "" {
+		health.Errors["tables"] = k.Error
+	}
 	for name, mode := range r.compModes {
+		health.Backends[name] = r.comps[name].Backend
+		if mode == "off" {
+			health.Disabled = append(health.Disabled, name)
+			delete(health.Errors, name)
+		}
 		if mode == "off" || (mode == "trigger" && k.Reason != "trigger") {
 			continue
 		}
@@ -453,15 +469,24 @@ func (r *Recorder) collectComponents(k *snapshot.Keyframe) {
 		v, err := comp.Collect()
 		if err != nil {
 			k.Error += " " + name + ": " + err.Error()
+			health.Errors[name] = err.Error()
 			continue
 		}
 		b, err := json.Marshal(v)
 		if err != nil {
+			k.Error += " " + name + ": " + err.Error()
+			health.Errors[name] = err.Error()
 			continue
 		}
 		if k.Components == nil {
 			k.Components = map[string]json.RawMessage{}
 		}
 		k.Components[name] = b
+		delete(health.Errors, name)
 	}
+	if k.Error != "" || len(health.Errors) > 0 {
+		health.Ready = false
+		health.Degraded = true
+	}
+	r.collectionHealth.Store(health)
 }

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -102,9 +103,9 @@ func set(keys ...string) map[string]bool {
 // ---------------------------------------------------------------- scheduler
 
 type CPUStat struct {
-	CPU                                                    string `json:"cpu"`
+	CPU                                                   string `json:"cpu"`
 	User, Nice, System, Idle, IOWait, IRQ, SoftIRQ, Steal uint64
-	RunNs, WaitNs, Slices                                  uint64 // /proc/schedstat: time on cpu, time runnable but waiting, timeslices
+	RunNs, WaitNs, Slices                                 uint64 // /proc/schedstat: time on cpu, time runnable but waiting, timeslices
 }
 
 type SchedState struct {
@@ -225,10 +226,10 @@ func SlabComponent() Component {
 // ---------------------------------------------------------------- disk
 
 type DiskDev struct {
-	Name                                         string `json:"name"`
-	Reads, ReadSectors, ReadMs                   uint64
-	Writes, WriteSectors, WriteMs                uint64
-	InFlight, IOMs, WeightedMs                   uint64
+	Name                          string `json:"name"`
+	Reads, ReadSectors, ReadMs    uint64
+	Writes, WriteSectors, WriteMs uint64
+	InFlight, IOMs, WeightedMs    uint64
 }
 
 func DiskComponent() Component {
@@ -262,9 +263,9 @@ func DiskComponent() Component {
 // ---------------------------------------------------------------- network counters
 
 type NetDev struct {
-	Name                                             string `json:"name"`
-	RxBytes, RxPackets, RxErrs, RxDrop               uint64
-	TxBytes, TxPackets, TxErrs, TxDrop               uint64
+	Name                               string `json:"name"`
+	RxBytes, RxPackets, RxErrs, RxDrop uint64
+	TxBytes, TxPackets, TxErrs, TxDrop uint64
 }
 
 type NetState struct {
@@ -391,23 +392,23 @@ func NetComponent() Component {
 // ---------------------------------------------------------------- cgroup v2
 
 type CgroupStat struct {
-	Path           string `json:"path"`
-	ID             uint64 `json:"id,omitempty"` // kernfs id (directory inode): joins with Process.CgroupID
-	CPUUsageUs     uint64 `json:"cpu_usage_usec"`
-	NrPeriods      uint64 `json:"nr_periods"`
-	NrThrottled    uint64 `json:"nr_throttled"`
-	ThrottledUs    uint64 `json:"throttled_usec"`
-	MemCurrent     uint64 `json:"memory_current"`
-	MemMax         uint64 `json:"memory_max,omitempty"` // 0 = unlimited
-	MemHighEvents  uint64 `json:"memory_high_events,omitempty"`
-	MemMaxEvents   uint64 `json:"memory_max_events,omitempty"`
-	OOM            uint64 `json:"oom,omitempty"`
-	OOMKill        uint64 `json:"oom_kill,omitempty"`
-	PidsCurrent    uint64 `json:"pids_current"`
-	PidsMax        uint64 `json:"pids_max,omitempty"`
-	CPUPressureUs  uint64 `json:"cpu_some_total_us,omitempty"`
-	MemPressureUs  uint64 `json:"memory_some_total_us,omitempty"`
-	IOPressureUs   uint64 `json:"io_some_total_us,omitempty"`
+	Path          string `json:"path"`
+	ID            uint64 `json:"id,omitempty"` // kernfs id (directory inode): joins with Process.CgroupID
+	CPUUsageUs    uint64 `json:"cpu_usage_usec"`
+	NrPeriods     uint64 `json:"nr_periods"`
+	NrThrottled   uint64 `json:"nr_throttled"`
+	ThrottledUs   uint64 `json:"throttled_usec"`
+	MemCurrent    uint64 `json:"memory_current"`
+	MemMax        uint64 `json:"memory_max,omitempty"` // 0 = unlimited
+	MemHighEvents uint64 `json:"memory_high_events,omitempty"`
+	MemMaxEvents  uint64 `json:"memory_max_events,omitempty"`
+	OOM           uint64 `json:"oom,omitempty"`
+	OOMKill       uint64 `json:"oom_kill,omitempty"`
+	PidsCurrent   uint64 `json:"pids_current"`
+	PidsMax       uint64 `json:"pids_max,omitempty"`
+	CPUPressureUs uint64 `json:"cpu_some_total_us,omitempty"`
+	MemPressureUs uint64 `json:"memory_some_total_us,omitempty"`
+	IOPressureUs  uint64 `json:"io_some_total_us,omitempty"`
 }
 
 // CgroupComponent walks the cgroup v2 tree up to maxDepth below root,
@@ -454,7 +455,12 @@ func CgroupComponentLevel(root string, maxDepth int, level string) Component {
 		return 0
 	}
 	return Component{Name: "cgroup", Collect: func() (any, error) {
+		// An unreadable root is missing evidence, not an all-zero host.
+		if _, err := os.ReadFile(filepath.Join(root, "cgroup.controllers")); err != nil {
+			return nil, fmt.Errorf("cgroup v2 root %s: %w", root, err)
+		}
 		var out []CgroupStat
+		var failures []error
 		var walk func(dir, rel string, depth int)
 		walk = func(dir, rel string, depth int) {
 			c := CgroupStat{Path: "/" + rel}
@@ -466,6 +472,8 @@ func CgroupComponentLevel(root string, maxDepth int, level string) Component {
 				m := map[string]uint64{}
 				kvLines(b, nil, m)
 				c.CPUUsageUs, c.NrPeriods, c.NrThrottled, c.ThrottledUs = m["usage_usec"], m["nr_periods"], m["nr_throttled"], m["throttled_usec"]
+			} else if !os.IsNotExist(err) {
+				failures = append(failures, fmt.Errorf("%s/cpu.stat: %w", dir, err))
 			}
 			if mem {
 				c.MemCurrent = readU(dir + "/memory.current")
@@ -500,17 +508,17 @@ func CgroupComponentLevel(root string, maxDepth int, level string) Component {
 			}
 		}
 		walk(root, "", 0)
-		return out, nil
+		return out, errors.Join(failures...)
 	}}
 }
 
 // ---------------------------------------------------------------- kernel log
 
 type KmsgRecord struct {
-	Prio     int    `json:"prio"` // 0 emerg .. 7 debug
-	SeqNo    uint64 `json:"seq"`
-	TsUs     uint64 `json:"ts_us"` // CLOCK_MONOTONIC us
-	Message  string `json:"msg"`
+	Prio    int    `json:"prio"` // 0 emerg .. 7 debug
+	SeqNo   uint64 `json:"seq"`
+	TsUs    uint64 `json:"ts_us"` // CLOCK_MONOTONIC us
+	Message string `json:"msg"`
 }
 
 type KmsgState struct {
@@ -680,16 +688,16 @@ func LimitsComponent() Component {
 
 // FSStat is one mounted block-device filesystem (df-style numbers).
 type FSStat struct {
-	Mount       string  `json:"mount"`
-	Type        string  `json:"type"`
-	Dev         string  `json:"dev"` // major:minor
-	DevName     string  `json:"dev_name,omitempty"` // kernel name (sda1, dm-0): what kernel log lines name
-	SizeBytes   uint64  `json:"size_bytes"`
-	AvailBytes  uint64  `json:"avail_bytes"` // available to unprivileged users
-	UsedPct     float64 `json:"used_pct"`    // used / (used + avail), as df
-	Inodes      uint64  `json:"inodes,omitempty"`
-	InodesFree  uint64  `json:"inodes_free,omitempty"`
-	InodesPct   float64 `json:"inodes_used_pct,omitempty"`
+	Mount      string  `json:"mount"`
+	Type       string  `json:"type"`
+	Dev        string  `json:"dev"`                // major:minor
+	DevName    string  `json:"dev_name,omitempty"` // kernel name (sda1, dm-0): what kernel log lines name
+	SizeBytes  uint64  `json:"size_bytes"`
+	AvailBytes uint64  `json:"avail_bytes"` // available to unprivileged users
+	UsedPct    float64 `json:"used_pct"`    // used / (used + avail), as df
+	Inodes     uint64  `json:"inodes,omitempty"`
+	InodesFree uint64  `json:"inodes_free,omitempty"`
+	InodesPct  float64 `json:"inodes_used_pct,omitempty"`
 	// superblock read-only. Note: since Linux 6.5 ext4's errors=remount-ro
 	// no longer sets SB_RDONLY (measured: mountinfo stays "rw" for 20 s after
 	// "Remounting filesystem read-only"), so for ext4 only the kernel log shows it.
@@ -779,9 +787,14 @@ func unescapeMount(s string) string {
 // The cgroup component uses the BPF cgroup iterator when the kernel has it
 // (6.1+): 2.1 ms vs 141 ms for the cgroup files at 1,141 cgroups (experiment K2).
 func Registry() []Component {
-	cg := CgroupComponent("/sys/fs/cgroup", 3, true)
+	root := os.Getenv("REWIND_CGROUP_ROOT")
+	if root == "" {
+		root = "/sys/fs/cgroup"
+	}
+	// Kubernetes container scopes can be more than three levels deep.
+	cg := CgroupComponent(root, 64, true)
 	cg.Backend = "cgroupfs"
-	if it, err := LoadCgroupIter("/sys/fs/cgroup"); err == nil {
+	if it, err := LoadCgroupIter(root); err == nil {
 		cg = CgroupIterComponent(it)
 		cg.Backend = "bpf_iter"
 	}

@@ -18,26 +18,26 @@ type ProcRate struct {
 
 // View summarises one keyframe for humans and the analysis engine.
 type View struct {
-	Seq          uint64           `json:"seq"`
-	Reason       string           `json:"reason"`
-	TsMonoNs     uint64           `json:"ts_mono_ns"`
-	SkewNs       uint64           `json:"read_skew_ns"`
-	RateWindowNs uint64           `json:"rate_window_ns"` // CPU rates are over [previous keyframe, this one]
-	Processes    int              `json:"processes"`
-	Threads      int              `json:"threads"`
-	Running      int              `json:"running_threads"`
-	DThreads     int              `json:"d_threads"`
-	Zombies      int              `json:"zombies"`
-	RSSBytes     uint64           `json:"rss_bytes_total"`
-	Sockets      int              `json:"sockets"`
-	SockStates   map[string]int   `json:"socket_states"`
-	SendQBytes   uint64           `json:"send_q_bytes_total"`
-	RecvQBytes   uint64           `json:"recv_q_bytes_total"`
-	TopCPU       []ProcRate       `json:"top_cpu"`
-	TopRSS       []ProcRate       `json:"top_rss"`
-	TopSendQ     []Socket         `json:"top_send_q"`
-	TopRecvQ     []Socket         `json:"top_recv_q"`
-	Listen       []Socket         `json:"listen_backlog"` // LISTEN sockets with a non-empty accept queue
+	Seq          uint64         `json:"seq"`
+	Reason       string         `json:"reason"`
+	TsMonoNs     uint64         `json:"ts_mono_ns"`
+	SkewNs       uint64         `json:"read_skew_ns"`
+	RateWindowNs uint64         `json:"rate_window_ns"` // CPU rates are over [previous keyframe, this one]
+	Processes    int            `json:"processes"`
+	Threads      int            `json:"threads"`
+	Running      int            `json:"running_threads"`
+	DThreads     int            `json:"d_threads"`
+	Zombies      int            `json:"zombies"`
+	RSSBytes     uint64         `json:"rss_bytes_total"`
+	Sockets      int            `json:"sockets"`
+	SockStates   map[string]int `json:"socket_states"`
+	SendQBytes   uint64         `json:"send_q_bytes_total"`
+	RecvQBytes   uint64         `json:"recv_q_bytes_total"`
+	TopCPU       []ProcRate     `json:"top_cpu"`
+	TopRSS       []ProcRate     `json:"top_rss"`
+	TopSendQ     []Socket       `json:"top_send_q"`
+	TopRecvQ     []Socket       `json:"top_recv_q"`
+	Listen       []Socket       `json:"listen_backlog"` // LISTEN sockets with a non-empty accept queue
 }
 
 // ReconCheck compares the socket table reconstructed at the trigger instant
@@ -45,16 +45,16 @@ type View struct {
 // right after the trigger. It is a per-incident self-test of reconstruction.
 type ReconCheck struct {
 	ReconInfo
-	KeyframeSeq     uint64 `json:"compared_keyframe_seq"`
-	GapNs           uint64 `json:"keyframe_after_trigger_ns"` // changes in this gap are not errors
-	Compared        int    `json:"compared_sockets"`
-	Match           int    `json:"match"`
-	OnlyRecon       int    `json:"only_reconstructed"`
-	OnlyKeyframe    int    `json:"only_keyframe"`
-	StateDiff       int    `json:"state_diff"`
-	ExcludedMinisock int   `json:"excluded_minisockets"` // TIME_WAIT / NEW_SYN_RECV: no events exist for them
-	MatchRate       float64 `json:"match_rate"`
-	Note            string `json:"note"`
+	KeyframeSeq      uint64  `json:"compared_keyframe_seq"`
+	GapNs            uint64  `json:"keyframe_after_trigger_ns"` // changes in this gap are not errors
+	Compared         int     `json:"compared_sockets"`
+	Match            int     `json:"match"`
+	OnlyRecon        int     `json:"only_reconstructed"`
+	OnlyKeyframe     int     `json:"only_keyframe"`
+	StateDiff        int     `json:"state_diff"`
+	ExcludedMinisock int     `json:"excluded_minisockets"` // TIME_WAIT / NEW_SYN_RECV: no events exist for them
+	MatchRate        float64 `json:"match_rate"`
+	Note             string  `json:"note"`
 }
 
 type Summary struct {
@@ -243,28 +243,28 @@ func Summarize(kfs []*Keyframe, evs []SockEvent, trigTs uint64, sampledOut, lost
 		info.EventsSampledOut, info.EventsLost = sampledOut, lost
 		rc := &ReconCheck{ReconInfo: info, KeyframeSeq: tk.Seq, GapNs: tk.SockStart - min(tk.SockStart, trigTs),
 			Note: "differences include real changes during keyframe_after_trigger_ns; a lower bound on accuracy"}
-		truth := map[uint64]uint8{}
+		truth := map[SockID]uint8{}
 		for i := range tk.Sockets {
 			if isMinisock(&tk.Sockets[i]) {
 				rc.ExcludedMinisock++
 				continue
 			}
-			truth[tk.Sockets[i].Sk] = tk.Sockets[i].State
+			truth[tk.Sockets[i].ID()] = tk.Sockets[i].State
 		}
 		for i := range recon {
 			if isMinisock(&recon[i]) {
 				continue
 			}
-			st, ok := truth[recon[i].Sk]
+			st, ok := truth[recon[i].ID()]
 			switch {
 			case !ok:
 				rc.OnlyRecon++
 			case st != recon[i].State:
 				rc.StateDiff++
-				delete(truth, recon[i].Sk)
+				delete(truth, recon[i].ID())
 			default:
 				rc.Match++
-				delete(truth, recon[i].Sk)
+				delete(truth, recon[i].ID())
 			}
 		}
 		rc.OnlyKeyframe = len(truth)
