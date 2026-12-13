@@ -112,7 +112,7 @@
 - 후보마다 지지 증거와 반대 증거를 내고, 각각을 `fact`/`inference`로 표시한다. 점수 4 이상이면 supported, 2 이상이면 weak, 그 외는 not_supported다. 전부 not_supported이면 **Unknown**이다.
 
 ## 3. 보안·안전
-- API는 기본으로 `127.0.0.1`에만 바인딩한다. 수동 trigger는 인증이 없으므로 외부에 노출하지 않는다(K8s 단계에서 인증 추가 예정).
+- API는 기본으로 `127.0.0.1`에만 바인딩한다(Helm 기본값도 같음, `kubectl port-forward`로 접속). 상태를 바꾸는 요청(controls, 수동 trigger)은 `--control-token-file`이 있으면 Bearer 토큰, 없으면 loopback만 허용한다. 조회는 `--read-token-file`이 있으면 loopback 밖에서 토큰이 필요하다(`/readyz` 제외). 자세한 위협 모델은 console.md의 보안 검토.
 - 경로 입력은 UUID 정규식으로 검증한다(path traversal 방지). 패킷 payload, HTTP body, 인증 정보는 수집하지 않는다.
 - 필요 권한: `CAP_BPF` + `CAP_PERFMON`(tp_btf attach, ringbuf), `CAP_SYS_RESOURCE`(memlock, 5.11+에서는 불필요). MVP는 root로 실행하고 검증했으며, capability 최소화는 K8s 단계 과제다.
 
