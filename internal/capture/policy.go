@@ -114,7 +114,7 @@ func (p Policy) mask() uint32 {
 }
 
 // Kernel converts a mode config to the kernel struct, coarsened by the
-// governor level L: thresholds x2^L, sampling 1/(N*4^L).
+// governor level L: thresholds x2^L, sampling 1/(N*4^L), retransmits 1/4^L.
 func (p Policy) Kernel(mc ModeConfig, level int) kbpf.Config {
 	scaleT := func(us uint64) uint64 {
 		ns := us * 1000
@@ -140,5 +140,8 @@ func (p Policy) Kernel(mc ModeConfig, level int) kbpf.Config {
 		SchedThreshNs: scaleT(mc.SchedThresholdUs), SchedSampleN: scaleN(mc.SchedSampleN),
 		BlockThreshNs: scaleT(mc.BlockThresholdUs), BlockSampleN: scaleN(mc.BlockSampleN),
 		TcpStateSampleN: scaleN(mc.TCPStateSampleN), EnabledMask: p.mask(),
+		// retransmits have no threshold: every one is recorded at level 0,
+		// 1 in 4^L under the governor (the seen counter stays exact)
+		TcpRetxSampleN: scaleN(1),
 	}
 }

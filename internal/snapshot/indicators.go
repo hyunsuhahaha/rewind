@@ -521,7 +521,11 @@ func rates(a, b *Keyframe, t tops) map[string]float64 {
 			}
 			for _, y := range cb {
 				x, ok := prev[y.Path]
-				if !ok {
+				if !ok || cgroupRecreated(x, y) {
+					// a recreated cgroup (pod restart under the same path)
+					// restarts its counters from zero: a delta against the old
+					// incarnation would wrap uint64 and read as a flood of
+					// OOM kills / throttling
 					continue
 				}
 				if p := float64(y.NrPeriods - x.NrPeriods); p > 0 {
@@ -912,6 +916,18 @@ func isDevChar(c byte) bool {
 
 // cdelta: counter increase b-a, 0 when the counter went backwards (reset,
 // namespace recreated) instead of wrapping around.
+// cgroupRecreated reports whether y is a different incarnation of the cgroup
+// at x's path: a changed kernfs id, or any cumulative counter going backwards
+// (the cgroupfs fallback may not know the id).
+func cgroupRecreated(x, y CgroupStat) bool {
+	if x.ID != 0 && y.ID != 0 && x.ID != y.ID {
+		return true
+	}
+	return y.CPUUsageUs < x.CPUUsageUs || y.NrPeriods < x.NrPeriods || y.NrThrottled < x.NrThrottled ||
+		y.OOMKill < x.OOMKill || y.MemMaxEvents < x.MemMaxEvents || y.MemHighEvents < x.MemHighEvents ||
+		y.CPUPressureUs < x.CPUPressureUs || y.MemPressureUs < x.MemPressureUs || y.IOPressureUs < x.IOPressureUs
+}
+
 func cdelta(a, b map[string]uint64, k string) float64 {
 	if b[k] < a[k] {
 		return 0
