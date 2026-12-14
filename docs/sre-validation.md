@@ -1,5 +1,7 @@
 # SRE 검증: k3s 배포 후 장애 주입 (2026-12-13)
 
+후속 검증: [장애 번들 저장 메모리 검증 (2026-12-14)](streaming-export-validation.md). 최신 main을 기준으로 저장 시 OOM을 재현하고, 이력과 요약을 유지하면서 저장 메모리를 줄인 결과와 다음 개선 우선순위를 정리했다.
+
 ## 환경
 
 - VirtualBox 위 Ubuntu Desktop 24.04 VM: 4 vCPU, 6 GiB, 커널 7.0.0-44, k3s v1.37.3, clocksource `acpi_pm`

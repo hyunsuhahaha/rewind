@@ -896,7 +896,7 @@ func (r *Recorder) endCapture(reason string) {
 		CaptureStats: cs, Loss: loss,
 	}
 	if r.kfStore != nil {
-		in.Keyframes = r.kfStore.Window(from, end+1)
+		in.FrozenKeyframes = r.kfStore.FreezeWindow(from, end+1)
 		in.KeyframeDelta = r.cfg.Keyframes.Delta
 	}
 	lim := r.cfg.Limits

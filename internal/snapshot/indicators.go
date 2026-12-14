@@ -2,6 +2,7 @@ package snapshot
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"regexp"
@@ -133,10 +134,10 @@ var (
 	iSoftnetDrp = def("netstat", "softnet_dropped", "packets", 1, 1, 1)
 	iUDPErr     = def("netstat", "udp_rcvbuf_errors", "datagrams", 1, 1, 1)
 
-	iThrottle   = def("cgroup", "max_throttled_pct", "% of periods", 20, 2, 10)
-	iCgOOM      = def("cgroup", "oom_kill", "kills", 1, 1, 1)
-	iCgMemMax   = def("cgroup", "memory_max_events", "events", 1, 1, 1)
-	iCgMemHigh  = def("cgroup", "memory_high_events", "events/s", 10, 5, 10)
+	iThrottle  = def("cgroup", "max_throttled_pct", "% of periods", 20, 2, 10)
+	iCgOOM     = def("cgroup", "oom_kill", "kills", 1, 1, 1)
+	iCgMemMax  = def("cgroup", "memory_max_events", "events", 1, 1, 1)
+	iCgMemHigh = def("cgroup", "memory_high_events", "events/s", 10, 5, 10)
 	// not an indicator of its own: the top CPU consumers by cgroup, attached
 	// to sched.cpu_busy_pct so a saturated node names its noisy neighbour
 	iCgCPUCores = "cgroup._cpu_cores"
@@ -710,31 +711,87 @@ func kmsgCount(kfs []*Keyframe) (n float64, lines []string) {
 // a median count per keyframe pair, is scaled to the window's length so a
 // steady background rate does not fire just because the window is long.
 func Compare(kfs []*Keyframe, baseEnd uint64, at *Keyframe) []Indicator {
-	if at == nil || len(kfs) < 2 {
-		return nil
+	result, _ := CompareSource(Frames(kfs), baseEnd, at)
+	return result
+}
+
+// CompareSource retains scalar baseline series and a few anchor tables, rather
+// than a full table for every sample. It uses the same windows and thresholds
+// as Compare; sources must replay immutable frames in timestamp order.
+func CompareSource(source FrameSource, baseEnd uint64, at *Keyframe) ([]Indicator, error) {
+	if at == nil {
+		return nil, nil
 	}
-	var base, after []*Keyframe
-	for _, k := range kfs {
+	var first, lastBase, previousBase, previous, prevAt *Keyframe
+	baseCount, afterCount := 0, 0
+	baseVals := map[string][]float64{}
+	series := map[string][]float64{}
+	var pairNs []float64
+	was := map[procKey]uint64{}
+	var kn, kb float64
+	var klines []string
+	stop := errors.New("past comparison instant")
+	err := source(func(k *Keyframe) error {
+		if k.Ts() > at.Ts() {
+			return stop
+		}
+		// Defer this test by one row: the original comparison excludes the
+		// final row when choosing a preceding rate window.
+		if previous != nil && at.Ts()-previous.Ts() >= MinRateWindow {
+			prevAt = previous
+		}
+		previous = k
 		if k.Ts() <= baseEnd {
-			base = append(base, k)
-		} else if k.Ts() <= at.Ts() {
-			after = append(after, k)
+			baseCount++
+			if first == nil {
+				first = k
+			}
+			for n, v := range gauges(k, nil) {
+				baseVals[n] = append(baseVals[n], v)
+			}
+			if previousBase != nil {
+				for n, v := range rates(previousBase, k, nil) {
+					baseVals[n] = append(baseVals[n], v)
+				}
+				pairNs = append(pairNs, float64(k.Ts())-float64(previousBase.Ts()))
+				count, _ := kmsgCount([]*Keyframe{k})
+				kb += count
+			}
+			for _, p := range k.Processes {
+				if _, ok := was[p.key()]; !ok {
+					was[p.key()] = p.RSSBytes
+				}
+			}
+			previousBase, lastBase = k, k
+		} else {
+			if afterCount == 0 && lastBase != nil {
+				for n, v := range gauges(lastBase, nil) {
+					series[n] = append(series[n], v)
+				}
+			}
+			afterCount++
+			for n, v := range gauges(k, nil) {
+				series[n] = append(series[n], v)
+			}
+			count, lines := kmsgCount([]*Keyframe{k})
+			kn += count
+			if remaining := 5 - len(klines); remaining > 0 {
+				if len(lines) > remaining {
+					lines = lines[:remaining]
+				}
+				klines = append(klines, lines...)
+			}
 		}
-	}
-	if len(base) < 2 || len(after) == 0 {
 		return nil
+	})
+	if err != nil && !errors.Is(err, stop) {
+		return nil, err
 	}
-	// value at trigger: rate over the newest pair ending at `at` that spans at
-	// least MinRateWindow. The trigger keyframe can follow a periodic one by
-	// ~100 ms; kernel counters aggregated periodically (PSI totals: every 2 s)
-	// would turn into impossible rates (>100 %) over such a short pair.
-	all := append(append([]*Keyframe(nil), base...), after...)
-	prevAt := base[0]
-	for i := len(all) - 2; i >= 0; i-- {
-		if at.Ts()-all[i].Ts() >= MinRateWindow {
-			prevAt = all[i]
-			break
-		}
+	if baseCount < 2 || afterCount == 0 {
+		return nil, nil
+	}
+	if prevAt == nil {
+		prevAt = first
 	}
 	top := tops{}
 	cur := gauges(at, top)
@@ -743,7 +800,7 @@ func Compare(kfs []*Keyframe, baseEnd uint64, at *Keyframe) []Indicator {
 	}
 	// cumulative counters since the fault window started
 	sinceTop := tops{}
-	since := rates(base[len(base)-1], at, sinceTop)
+	since := rates(lastBase, at, sinceTop)
 	for _, k := range windowCounters {
 		if v, ok := since[k]; ok {
 			cur[k] = v
@@ -755,22 +812,9 @@ func Compare(kfs []*Keyframe, baseEnd uint64, at *Keyframe) []Indicator {
 	if c, ok := top[iCgCPUCores]; ok {
 		top[iCPUUtil] = c
 	}
-	baseVals := map[string][]float64{}
-	var pairNs []float64
-	for i, k := range base {
-		for n, v := range gauges(k, nil) {
-			baseVals[n] = append(baseVals[n], v)
-		}
-		if i > 0 {
-			for n, v := range rates(base[i-1], k, nil) {
-				baseVals[n] = append(baseVals[n], v)
-			}
-			pairNs = append(pairNs, float64(k.Ts())-float64(base[i-1].Ts()))
-		}
-	}
 	// window counters: baseline count per pair -> expected count over the window
 	if p := median(pairNs); p > 0 {
-		scale := (float64(at.Ts()) - float64(base[len(base)-1].Ts())) / p
+		scale := (float64(at.Ts()) - float64(lastBase.Ts())) / p
 		for _, k := range windowCounters {
 			if v, ok := baseVals[k]; ok {
 				baseVals[k] = []float64{median(v) * scale}
@@ -778,18 +822,10 @@ func Compare(kfs []*Keyframe, baseEnd uint64, at *Keyframe) []Indicator {
 		}
 	}
 	// resident memory growth per process since the baseline started (leaks)
-	if len(base[0].Processes) > 0 && len(at.Processes) > 0 {
+	if len(first.Processes) > 0 && len(at.Processes) > 0 {
 		// growth from the first keyframe each process appears in: a process
 		// started after the baseline began (a rollout) is not all growth,
 		// and one seen only at the trigger has no growth to measure
-		was := map[procKey]uint64{}
-		for _, k := range base {
-			for _, p := range k.Processes {
-				if _, ok := was[p.key()]; !ok {
-					was[p.key()] = p.RSSBytes
-				}
-			}
-		}
 		grow := map[string]float64{}
 		for _, p := range at.Processes {
 			w, ok := was[p.key()]
@@ -816,7 +852,7 @@ func Compare(kfs []*Keyframe, baseEnd uint64, at *Keyframe) []Indicator {
 		baseVals[iSlabMem] = []float64{0}
 	}
 	slabDetail := ""
-	if sa, ok := comp[[]SlabCache](base[0], "slab"); ok {
+	if sa, ok := comp[[]SlabCache](first, "slab"); ok {
 		if sb, ok := comp[[]SlabCache](at, "slab"); ok {
 			prev := map[string]uint64{}
 			for _, c := range sa {
@@ -835,13 +871,6 @@ func Compare(kfs []*Keyframe, baseEnd uint64, at *Keyframe) []Indicator {
 	// trend of gauges across the fault window (last baseline keyframe .. at)
 	trend := map[string]string{}
 	{
-		win := append([]*Keyframe{base[len(base)-1]}, after...)
-		series := map[string][]float64{}
-		for _, k := range win {
-			for n, v := range gauges(k, nil) {
-				series[n] = append(series[n], v)
-			}
-		}
 		for n, v := range series {
 			sp, ok := specs[n]
 			if !ok || len(v) < 3 {
@@ -863,8 +892,6 @@ func Compare(kfs []*Keyframe, baseEnd uint64, at *Keyframe) []Indicator {
 			}
 		}
 	}
-	kn, klines := kmsgCount(after)
-	kb, _ := kmsgCount(base[1:])
 	cur[iKmsgErr] = kn
 	baseVals[iKmsgErr] = []float64{kb}
 	// tie kernel log lines to filesystems: "dev dm-0", "(dm-0)", "device dm-0"
@@ -918,7 +945,7 @@ func Compare(kfs []*Keyframe, baseEnd uint64, at *Keyframe) []Indicator {
 		}
 		return out[i].Name < out[j].Name
 	})
-	return out
+	return out, nil
 }
 
 // windowCounters: event counts summed over the fault window by Compare.
