@@ -164,66 +164,82 @@ func view(prev, k *Keyframe) *View {
 // evs are the bundle's tcp_state events sorted by time; trigTs is the trigger
 // instant.
 func Summarize(kfs []*Keyframe, evs []SockEvent, trigTs uint64, sampledOut, lost uint64) Summary {
-	s := Summary{Keyframes: len(kfs), Notes: []string{
+	result, _ := SummarizeSource(Frames(kfs), evs, trigTs, sampledOut, lost)
+	return result
+}
+
+// SummarizeSource preserves the summary semantics while keeping only the
+// baseline, trigger neighbours and reconstruction base materialised.
+func SummarizeSource(source FrameSource, evs []SockEvent, trigTs uint64, sampledOut, lost uint64) (Summary, error) {
+	s := Summary{Notes: []string{
 		"keyframes are read section by section (processes, then sockets); read_skew_ns bounds how far apart in time the rows of one keyframe may be",
 		"CPU rates are averages between consecutive keyframes, not instantaneous values",
 	}}
-	if len(kfs) == 0 {
-		s.Notes = append(s.Notes, "no keyframes in this bundle")
-		return s
-	}
-	s.Method = kfs[0].Method
+	var first, previous, last, lastPrev, tk, triggerPrev, reconBase *Keyframe
 	var gaps []uint64
-	trig := -1 // first keyframe taken at/after the trigger
-	for i, k := range kfs {
+	trig := -1
+	err := source(func(k *Keyframe) error {
+		if first == nil {
+			first = k
+			s.Method = k.Method
+			s.Baseline = view(nil, k)
+		} else {
+			gaps = append(gaps, k.Ts()-previous.Ts())
+			if s.Keyframes == 1 {
+				s.Baseline = view(first, k)
+			}
+		}
 		if k.SkewNs() > s.MaxSkewNs {
 			s.MaxSkewNs = k.SkewNs()
 		}
-		if i > 0 {
-			gaps = append(gaps, k.Ts()-kfs[i-1].Ts())
+		if tk == nil {
+			if k.Ts() >= trigTs {
+				tk, triggerPrev, trig = k, previous, s.Keyframes
+			} else if k.SockEnd != 0 && k.SockEnd <= trigTs {
+				reconBase = k
+			}
 		}
-		if trig < 0 && k.Ts() >= trigTs {
-			trig = i
-		}
+		lastPrev, last = previous, k
+		previous = k
+		s.Keyframes++
+		return nil
+	})
+	if err != nil {
+		return s, err
+	}
+	if s.Keyframes == 0 {
+		s.Notes = append(s.Notes, "no keyframes in this bundle")
+		return s, nil
 	}
 	if len(gaps) > 0 {
 		sort.Slice(gaps, func(i, j int) bool { return gaps[i] < gaps[j] })
 		s.MedianGapNs = gaps[len(gaps)/2]
 	}
-	var prevOf = func(i int) *Keyframe {
-		if i > 0 {
-			return kfs[i-1]
-		}
-		return nil
-	}
-	s.Baseline = view(nil, kfs[0])
-	if len(kfs) > 1 {
-		s.Baseline = view(kfs[0], kfs[1])
-	}
-	if trig < 0 {
-		trig = len(kfs) - 1
+	if tk == nil {
+		tk, triggerPrev, trig = last, lastPrev, s.Keyframes-1
 		s.Notes = append(s.Notes, "no keyframe after the trigger; at_trigger is the newest keyframe before it")
 	}
-	tk := kfs[trig]
-	s.AtTrigger = view(prevOf(trig), tk)
+	s.AtTrigger = view(triggerPrev, tk)
 	if trigTs > BaselineGap {
 		s.BaselineEndNs = trigTs - BaselineGap
-		s.Changes = Compare(kfs, s.BaselineEndNs, tk)
+		s.Changes, err = CompareSource(source, s.BaselineEndNs, tk)
+		if err != nil {
+			return s, err
+		}
 	}
-
 	base := map[ProcID]bool{}
-	for _, p := range kfs[0].Processes {
+	for _, p := range first.Processes {
 		base[p.ID()] = true
 	}
 	now := map[ProcID]bool{}
-	rates := procRates(prevOf(trig), tk)
+	rates := procRates(triggerPrev, tk)
 	for _, p := range tk.Processes {
 		now[p.ID()] = true
 		if !base[p.ID()] {
 			s.NewProcesses = append(s.NewProcesses, rates[p.ID()])
 		}
 	}
-	for _, p := range kfs[0].Processes {
+	for _, p := range first.Processes {
 		if !now[p.ID()] {
 			s.GoneProcesses = append(s.GoneProcesses, ProcRate{PID: p.HostKey(), Comm: p.Comm, State: p.State, RSSBytes: p.RSSBytes, Threads: p.Threads})
 		}
@@ -239,7 +255,11 @@ func Summarize(kfs []*Keyframe, evs []SockEvent, trigTs uint64, sampledOut, lost
 	// Reconstruction self-check: rebuild the table at the trigger from the
 	// keyframes before it, and compare with the keyframe read after it.
 	if tk.Ts() >= trigTs && trig > 0 {
-		recon, info := SocketsAt(kfs[:trig], evs, trigTs)
+		var bases []*Keyframe
+		if reconBase != nil {
+			bases = []*Keyframe{reconBase}
+		}
+		recon, info := SocketsAt(bases, evs, trigTs)
 		info.EventsSampledOut, info.EventsLost = sampledOut, lost
 		rc := &ReconCheck{ReconInfo: info, KeyframeSeq: tk.Seq, GapNs: tk.SockStart - min(tk.SockStart, trigTs),
 			Note: "differences include real changes during keyframe_after_trigger_ns; a lower bound on accuracy"}
@@ -274,7 +294,7 @@ func Summarize(kfs []*Keyframe, evs []SockEvent, trigTs uint64, sampledOut, lost
 		}
 		s.Recon = rc
 	}
-	return s
+	return s, nil
 }
 
 // ViewAt summarises the newest keyframe at or before t (CPU rates against
