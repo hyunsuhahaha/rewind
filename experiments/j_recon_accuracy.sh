@@ -56,7 +56,7 @@ for iv in $INTERVALS; do
     workload
     ./bin/snapbench -truth "$OUT/truth-$iv-$rep.jsonl" & TRUTH=$!
     sleep "$RUN"
-    curl -s -XPOST 127.0.0.1:9496/api/trigger -d '{"note":"exp J"}' >/dev/null
+    curl -s -XPOST 127.0.0.1:9496/api/trigger -H "Content-Type: application/json" -d '{"note":"exp J"}' >/dev/null
     sleep 13
     kill -TERM "$TRUTH"; wait "$TRUTH" 2>/dev/null; TRUTH=""
     for _ in $(seq 30); do ls "$BDIR"/incident-*/state-summary.json >/dev/null 2>&1 && break; sleep 1; done

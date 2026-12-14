@@ -36,6 +36,9 @@ type ReconInfo struct {
 	// Procfs rows have no kernel address and cannot be joined to SockEvent.Sk.
 	// Preserve them as observations, never merge them under the zero key.
 	UntrackedSockets int `json:"untracked_sockets,omitempty"`
+	// Events of a kernel socket whose 4-tuple matched several untracked rows
+	// (same tuple in several pods): not applied, so no host row is invented.
+	EventsAmbiguous int `json:"events_ambiguous,omitempty"`
 }
 
 // SocketsAt reconstructs the TCP socket table at instant t from the newest
@@ -44,7 +47,8 @@ type ReconInfo struct {
 //
 // What events cannot carry: queue sizes, RTT and cwnd of sockets that changed
 // state after the keyframe keep their keyframe values (Source = "event" marks
-// them); TIME_WAIT minisockets never emit transitions, so they are carried
+// them; "event_by_tuple" for rows without a kernel address that were joined
+// to an event by 4-tuple); TIME_WAIT minisockets never emit transitions, so they are carried
 // from the keyframe until the next keyframe.
 func SocketsAt(kfs []*Keyframe, evs []SockEvent, t uint64) ([]Socket, ReconInfo) {
 	info := ReconInfo{At: t}
@@ -72,14 +76,53 @@ func SocketsAt(kfs []*Keyframe, evs []SockEvent, t uint64) ([]Socket, ReconInfo)
 		}
 	}
 	info.UntrackedSockets = len(untracked)
+	// Untracked rows (pod sockets read via /proc/<pid>/net/tcp, the whole
+	// sock_diag fallback) are real kernel sockets too, and node-wide events
+	// carry their sk. An event whose sk is unknown but whose 4-tuple matches
+	// an untracked row is that row's socket: it updates (or removes) the row
+	// instead of adding a duplicate attributed to the agent's netns.
+	byTuple := map[Key][]int{}
+	for j := range untracked {
+		k := untracked[j].Key()
+		byTuple[k] = append(byTuple[k], j)
+	}
+	bound := map[uint64]int{} // sk -> untracked row
+	gone := make([]bool, len(untracked))
 	i := sort.Search(len(evs), func(i int) bool { return evs[i].Ts > from })
 	for ; i < len(evs) && evs[i].Ts <= t; i++ {
 		e := evs[i]
 		if e.Sk == 0 {
 			continue // no identity: cannot update or delete any known socket
 		}
-		info.EventsApplied++
 		s, ok := tbl[e.Sk]
+		if !ok && len(untracked) > 0 {
+			j, isBound := bound[e.Sk]
+			if !isBound {
+				var amb bool
+				j, isBound, amb = matchUntracked(untracked, byTuple, gone, e)
+				if amb {
+					info.EventsAmbiguous++
+					continue
+				}
+			}
+			if isBound {
+				info.EventsApplied++
+				u := &untracked[j]
+				if e.New == tcpClose {
+					gone[j] = true
+					delete(bound, e.Sk)
+					info.Removed++
+					continue
+				}
+				bound[e.Sk] = j
+				if u.State != e.New {
+					u.State, u.Source = e.New, "event_by_tuple"
+					info.Changed++
+				}
+				continue
+			}
+		}
+		info.EventsApplied++
 		if e.New == tcpClose {
 			if ok {
 				delete(tbl, e.Sk)
@@ -110,7 +153,44 @@ func SocketsAt(kfs []*Keyframe, evs []SockEvent, t uint64) ([]Socket, ReconInfo)
 			delete(tbl, sk) // order may hold an sk twice after close+reuse
 		}
 	}
-	return append(out, untracked...), info
+	for j := range untracked {
+		if !gone[j] {
+			out = append(out, untracked[j])
+		}
+	}
+	return out, info
+}
+
+// matchUntracked finds the untracked row of an event's socket by 4-tuple
+// (events carry no netns). Several candidates (the same tuple in several
+// pods) are narrowed by the event's old state; if that leaves more than one,
+// the event is ambiguous.
+func matchUntracked(rows []Socket, byTuple map[Key][]int, gone []bool, e SockEvent) (int, bool, bool) {
+	if e.DPort == 0 && e.New != 10 {
+		return 0, false, false // passive child before its tuple is filled in
+	}
+	var live []int
+	for _, j := range byTuple[Key{e.Src, e.SPort, e.Dst, e.DPort}] {
+		if !gone[j] {
+			live = append(live, j)
+		}
+	}
+	if len(live) > 1 {
+		var same []int
+		for _, j := range live {
+			if rows[j].State == e.Old {
+				same = append(same, j)
+			}
+		}
+		if len(same) == 1 {
+			return same[0], true, false
+		}
+		return 0, false, true
+	}
+	if len(live) == 1 {
+		return live[0], true, false
+	}
+	return 0, false, false
 }
 
 // NearestKeyframe returns the socket table of the newest keyframe at or before

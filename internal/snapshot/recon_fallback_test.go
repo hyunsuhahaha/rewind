@@ -16,9 +16,11 @@ func TestReconstructionPreservesUnidentifiedSockets(t *testing.T) {
 	got, info = SocketsAt([]*Keyframe{base}, []SockEvent{
 		{Ts: 101, Sk: 0, New: tcpClose}, // cannot erase unidentified rows
 		{Ts: 102, Sk: 42, New: tcpClose},
-		{Ts: 103, Sk: 43, New: 8, SPort: 9091, DPort: 10}, // tuple alone is not identity
+		// the tuple matches untracked rows in two netns: which one is unknown,
+		// and adding it as a new row would duplicate a pod socket
+		{Ts: 103, Sk: 43, New: 8, SPort: 9091, DPort: 10},
 	}, 110)
-	if len(got) != 4 || info.Removed != 1 || info.Added != 1 {
+	if len(got) != 3 || info.Removed != 1 || info.Added != 0 || info.EventsAmbiguous != 1 {
 		t.Fatalf("incorrect identity join: sockets=%+v info=%+v", got, info)
 	}
 	for _, row := range got {
