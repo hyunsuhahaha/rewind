@@ -17,11 +17,15 @@ import (
 //
 //	+2  the failure-mode counter itself moved (primary)
 //	+2  an independent observation agrees: another kernel accounting source,
-//	    the same entity seen by a second counter, or accumulation over time
-//	+1  context that makes the reading more specific
+//	    or the same entity seen by a second counter
+//	+1  context that makes the reading more specific, at most once per
+//	    candidate. The primary gauge's own trend ("rising") and its
+//	    concentration on one entity are context: they are the same signal
+//	    read again, not a second observation.
 //
 // supported >= 4 therefore always means two independent observations agree;
-// one counter alone is at most "weak".
+// one counter alone, with any context, is at most "weak" (and a weak top
+// candidate leaves the incident verdict "unknown").
 
 type stateView struct {
 	byKey map[string]snapshot.Indicator
@@ -256,14 +260,16 @@ func stateCandidates(sv *stateView, nodeMemPSIRose bool) []Candidate {
 		if cw, ok := sv.get("socket.close_wait"); ok && cw.Fired {
 			c.Score += 2
 			c.Supporting = append(c.Supporting, f(cw), inf("CLOSE_WAIT means the peer closed and the local application never called close(): an application-side leak, not a network problem"))
+			ctx := 0.0
 			if cw.Trend == "rising" {
-				c.Score += 2
+				ctx = 1
 				c.Supporting = append(c.Supporting, inf("the count kept rising over the fault window: sockets accumulate (leak), they are not a one-off burst"))
 			}
 			if len(cw.Top) > 0 && cw.Top[0].Value >= 0.8*cw.Value {
-				c.Score++
+				ctx = 1
 				c.Supporting = append(c.Supporting, inf(fmt.Sprintf("%s holds %s of %s CLOSE_WAIT sockets: one service is not closing", cw.Top[0].Name, num(cw.Top[0].Value), num(cw.Value))))
 			}
+			c.Score += ctx
 			for _, t := range cw.Top {
 				c.Entities = append(c.Entities, Entity{Kind: "socket_group", Key: t.Name, Label: t.Name, Values: map[string]any{"role": "close_wait", "sockets": t.Value}})
 			}
@@ -321,14 +327,16 @@ func stateCandidates(sv *stateView, nodeMemPSIRose bool) []Candidate {
 		if fd, ok := sv.get("process.max_fd_pct"); ok && fd.Fired {
 			c.Score += 2
 			c.Supporting = append(c.Supporting, f(fd), inf("open()/socket()/accept() fail with EMFILE once the lowest free fd reaches RLIMIT_NOFILE"))
+			ctx := 0.0
 			if fd.Trend == "rising" {
-				c.Score += 2
+				ctx = 1
 				c.Supporting = append(c.Supporting, inf("the process's fd usage kept growing over the fault window: descriptors are leaking, not just a high steady count"))
 			}
 			if fd.Value >= 100 {
-				c.Score++
+				ctx = 1
 				c.Supporting = append(c.Supporting, inf("the limit is reached: new descriptors cannot be allocated now"))
 			}
+			c.Score += ctx
 			if name := topName(fd); name != "" {
 				c.Entities = append(c.Entities, Entity{Kind: "process", Key: "fd:" + name, Label: name, Values: map[string]any{"role": "fd_limit", "pct": fd.Top[0].Value}})
 			}
@@ -351,15 +359,17 @@ func stateCandidates(sv *stateView, nodeMemPSIRose bool) []Candidate {
 		if best != nil {
 			c.Score += 2
 			c.Supporting = append(c.Supporting, f(*best), inf("writes fail with ENOSPC when space (or inodes) available to unprivileged users runs out; reserved blocks keep root writing slightly longer"))
+			ctx := 0.0
 			if best.Trend == "rising" {
-				c.Score += 2
+				ctx = 1
 				c.Supporting = append(c.Supporting, inf("usage climbed during the fault window: something filled the filesystem around the incident"))
 			} else {
 				c.Contradicting = append(c.Contradicting, inf("usage did not climb during the window: the filesystem was already this full before; it may be a contributing condition rather than the event"))
 			}
 			if best.Value >= 99.5 {
-				c.Score++
+				ctx = 1
 			}
+			c.Score += ctx
 			if name := topName(*best); name != "" {
 				c.Entities = append(c.Entities, Entity{Kind: "filesystem", Key: "fs:" + name, Label: name, Values: map[string]any{"role": "full", "pct": best.Top[0].Value}})
 			}
@@ -419,14 +429,16 @@ func stateCandidates(sv *stateView, nodeMemPSIRose bool) []Candidate {
 		if tw, ok := sv.get("socket.time_wait"); ok && tw.Fired {
 			c.Score += 2
 			c.Supporting = append(c.Supporting, f(tw), inf("each actively closed connection holds its local port for 60 s in TIME_WAIT; short-lived connections at a high rate use up the port range"))
+			ctx := 0.0
 			if tw.Trend == "rising" {
-				c.Score += 2
+				ctx = 1
 				c.Supporting = append(c.Supporting, inf("the TIME_WAIT count kept growing over the fault window: connections are opened and closed faster than ports are released"))
 			}
 			if len(tw.Top) > 0 && tw.Top[0].Value >= 14116 {
-				c.Score++
+				ctx = 1
 				c.Supporting = append(c.Supporting, inf(fmt.Sprintf("%s alone holds %s TIME_WAIT sockets, at least half of the default local port range (28,232) for that destination", tw.Top[0].Name, num(tw.Top[0].Value))))
 			}
+			c.Score += ctx
 			for _, t := range tw.Top {
 				c.Entities = append(c.Entities, Entity{Kind: "endpoint", Key: t.Name, Label: t.Name, Values: map[string]any{"role": "time_wait", "sockets": t.Value}})
 			}
@@ -474,15 +486,17 @@ func stateCandidates(sv *stateView, nodeMemPSIRose bool) []Candidate {
 		if d, ok := sv.get("process.d_state_threads"); ok && d.Fired {
 			c.Score += 2
 			c.Supporting = append(c.Supporting, f(d), inf("threads in uninterruptible sleep (D state) wait for I/O or a kernel lock and cannot be killed until it completes"))
-			if d.Trend == "rising" {
-				c.Score += 2
-				c.Supporting = append(c.Supporting, inf("the number of blocked threads kept growing: nothing is completing, new requests join the queue"))
-			} else if b, ok := sv.get("sched.procs_blocked"); ok && b.Fired {
+			if b, ok := sv.get("sched.procs_blocked"); ok && b.Fired {
 				c.Score += 2
 				c.Supporting = append(c.Supporting, f(b), inf("the scheduler's own count of tasks blocked on I/O (/proc/stat) agrees"))
 			}
+			ctx := 0.0
+			if d.Trend == "rising" {
+				ctx = 1
+				c.Supporting = append(c.Supporting, inf("the number of blocked threads kept growing: nothing is completing, new requests join the queue"))
+			}
 			if u, ok := sv.get("disk.busiest_util_pct"); !ok || !u.Fired {
-				c.Score++
+				ctx = 1
 				c.Supporting = append(c.Supporting, inf("no disk became busy at the same time: the requests are not being served at all, rather than served slowly"))
 			} else {
 				// a busy device is completing requests: blocked threads are then
@@ -492,6 +506,7 @@ func stateCandidates(sv *stateView, nodeMemPSIRose bool) []Candidate {
 				c.Score -= 2
 				c.Contradicting = append(c.Contradicting, f(u), inf("a disk was busy: requests are being completed, so this is saturation rather than a stall"))
 			}
+			c.Score += ctx
 			for _, t := range d.Top {
 				c.Entities = append(c.Entities, Entity{Kind: "process", Key: "dstate:" + t.Name, Label: t.Name, Values: map[string]any{"role": "blocked", "threads": t.Value}})
 			}

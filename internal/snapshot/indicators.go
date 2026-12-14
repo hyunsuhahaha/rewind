@@ -284,7 +284,7 @@ func gauges(k *Keyframe, t tops) map[string]float64 {
 				v := 100 * float64(p.FDNext) / float64(p.NoFile)
 				fdMax = math.Max(fdMax, v)
 				if t != nil && v > 0 {
-					fdBy[fmt.Sprintf("%s (pid %d, %d/%d fds)", p.Comm, p.PID, p.FDNext, p.NoFile)] = v
+					fdBy[fmt.Sprintf("%s (pid %d, %d/%d fds)", p.Comm, p.HostKey(), p.FDNext, p.NoFile)] = v
 				}
 			}
 		}
@@ -349,8 +349,14 @@ func gauges(k *Keyframe, t tops) map[string]float64 {
 				if t != nil {
 					srBy[port(s)]++
 				}
-			case 10: // LISTEN: accept queue (recv_q) at its limit (send_q = backlog)
-				if s.SendQ > 0 && s.RecvQ >= s.SendQ {
+			case 10: // LISTEN: accept queue (recv_q) over its limit (send_q = backlog)
+				// iterator and sock_diag report ack_backlog / max_ack_backlog;
+				// the kernel drops when ack_backlog > max_ack_backlog
+				// (sk_acceptq_is_full), so a queue *at* the backlog still
+				// accepts one more. /proc/net/tcp has no backlog (tx_queue
+				// reads 0): those rows cannot be judged, nor can a sock_diag
+				// row of a listen(fd, 0) listener (Sk 0, send_q 0).
+				if (s.Sk != 0 || s.SendQ > 0) && s.RecvQ > s.SendQ {
 					full++
 					if t != nil {
 						fullBy[fmt.Sprintf("listener port %d (backlog %d)%s", s.SPort, s.SendQ, where(s))] = float64(s.RecvQ)
@@ -546,10 +552,10 @@ func rates(a, b *Keyframe, t tops) map[string]float64 {
 				if y.Path != "/" { // root's oom counters double-count children
 					oom += float64(y.OOMKill - x.OOMKill)
 					mmax += float64(y.MemMaxEvents - x.MemMaxEvents)
-					mhigh += float64(y.MemHighEvents - x.MemHighEvents)
+					mhigh += float64(y.MemHighEvents-x.MemHighEvents) / dt
 					put(iCgOOM, y.Path, float64(y.OOMKill-x.OOMKill))
 					put(iCgMemMax, y.Path, float64(y.MemMaxEvents-x.MemMaxEvents))
-					put(iCgMemHigh, y.Path, float64(y.MemHighEvents-x.MemHighEvents))
+					put(iCgMemHigh, y.Path, float64(y.MemHighEvents-x.MemHighEvents)/dt)
 					put(iCgCPUCores, y.Path, float64(y.CPUUsageUs-x.CPUUsageUs)/(dt*1e6))
 				}
 				v := float64(y.MemPressureUs-x.MemPressureUs) / (dt * 1e6) * 100
@@ -659,17 +665,13 @@ func rates(a, b *Keyframe, t tops) map[string]float64 {
 					path[c.ID] = c.Path
 				}
 			}
-			type key struct {
-				pid   uint32
-				start uint64
-			}
-			prev := make(map[key]uint64, len(a.Processes))
+			prev := make(map[procKey]uint64, len(a.Processes))
 			for _, p := range a.Processes {
-				prev[key{p.PID, p.StartNs}] = p.CPUNs
+				prev[p.key()] = p.CPUNs
 			}
 			by := map[string]float64{}
 			for _, p := range b.Processes {
-				c0, ok := prev[key{p.PID, p.StartNs}]
+				c0, ok := prev[p.key()]
 				if !ok || p.CPUNs <= c0 {
 					continue
 				}
@@ -703,8 +705,10 @@ func kmsgCount(kfs []*Keyframe) (n float64, lines []string) {
 
 // Compare computes every indicator at `at` (the trigger keyframe and the one
 // before it) against the baseline (median over the keyframe pairs that end
-// before baseEnd). Counter-style indicators (oom, overflows, kmsg) compare
-// the sum since baseEnd with zero-baseline expectations.
+// before baseEnd). Counter-style indicators (windowCounters) take the sum
+// over the whole fault window (last baseline keyframe .. at); their baseline,
+// a median count per keyframe pair, is scaled to the window's length so a
+// steady background rate does not fire just because the window is long.
 func Compare(kfs []*Keyframe, baseEnd uint64, at *Keyframe) []Indicator {
 	if at == nil || len(kfs) < 2 {
 		return nil
@@ -740,7 +744,7 @@ func Compare(kfs []*Keyframe, baseEnd uint64, at *Keyframe) []Indicator {
 	// cumulative counters since the fault window started
 	sinceTop := tops{}
 	since := rates(base[len(base)-1], at, sinceTop)
-	for _, k := range []string{iOOM, iCgOOM, iCgMemMax, iListenOvf, iSoftnetDrp, iUDPErr} {
+	for _, k := range windowCounters {
 		if v, ok := since[k]; ok {
 			cur[k] = v
 			if c, ok := sinceTop[k]; ok {
@@ -752,6 +756,7 @@ func Compare(kfs []*Keyframe, baseEnd uint64, at *Keyframe) []Indicator {
 		top[iCPUUtil] = c
 	}
 	baseVals := map[string][]float64{}
+	var pairNs []float64
 	for i, k := range base {
 		for n, v := range gauges(k, nil) {
 			baseVals[n] = append(baseVals[n], v)
@@ -760,34 +765,40 @@ func Compare(kfs []*Keyframe, baseEnd uint64, at *Keyframe) []Indicator {
 			for n, v := range rates(base[i-1], k, nil) {
 				baseVals[n] = append(baseVals[n], v)
 			}
+			pairNs = append(pairNs, float64(k.Ts())-float64(base[i-1].Ts()))
+		}
+	}
+	// window counters: baseline count per pair -> expected count over the window
+	if p := median(pairNs); p > 0 {
+		scale := (float64(at.Ts()) - float64(base[len(base)-1].Ts())) / p
+		for _, k := range windowCounters {
+			if v, ok := baseVals[k]; ok {
+				baseVals[k] = []float64{median(v) * scale}
+			}
 		}
 	}
 	// resident memory growth per process since the baseline started (leaks)
 	if len(base[0].Processes) > 0 && len(at.Processes) > 0 {
-		type pk struct {
-			pid   uint32
-			start uint64
-		}
 		// growth from the first keyframe each process appears in: a process
 		// started after the baseline began (a rollout) is not all growth,
 		// and one seen only at the trigger has no growth to measure
-		was := map[pk]uint64{}
+		was := map[procKey]uint64{}
 		for _, k := range base {
 			for _, p := range k.Processes {
-				if _, ok := was[pk{p.PID, p.StartNs}]; !ok {
-					was[pk{p.PID, p.StartNs}] = p.RSSBytes
+				if _, ok := was[p.key()]; !ok {
+					was[p.key()] = p.RSSBytes
 				}
 			}
 		}
 		grow := map[string]float64{}
 		for _, p := range at.Processes {
-			w, ok := was[pk{p.PID, p.StartNs}]
+			w, ok := was[p.key()]
 			if !ok {
 				continue
 			}
 			g := float64(p.RSSBytes) - float64(w)
 			if g > 0 {
-				grow[fmt.Sprintf("%s (pid %d)", p.Comm, p.PID)] = g / (1 << 20)
+				grow[fmt.Sprintf("%s (pid %d)", p.Comm, p.HostKey())] = g / (1 << 20)
 			}
 		}
 		gt := topOf(grow, false, topN)
@@ -909,6 +920,17 @@ func Compare(kfs []*Keyframe, baseEnd uint64, at *Keyframe) []Indicator {
 	})
 	return out
 }
+
+// windowCounters: event counts summed over the fault window by Compare.
+var windowCounters = []string{iOOM, iCgOOM, iCgMemMax, iListenOvf, iSoftnetDrp, iUDPErr}
+
+// procKey identifies a process within one node across keyframes.
+type procKey struct {
+	pid   uint32
+	start uint64
+}
+
+func (p *Process) key() procKey { return procKey{p.HostKey(), p.StartNs} }
 
 // MinRateWindow: shortest keyframe pair used for rates at the trigger.
 const MinRateWindow = 1900 * 1e6

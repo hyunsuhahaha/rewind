@@ -67,6 +67,13 @@ type Loss struct {
 	EvictedBeforeFreeze uint64           `json:"history_evicted_before_freeze"` // normal ageing of the ring
 	TruncatedPreEvents int               `json:"truncated_pre_events"`      // dropped to fit per-incident size cap
 	TruncatedPostEvents int              `json:"truncated_post_events"`
+	// events stamped before the capture end but read from the kernel ring
+	// buffer only after it (reader lag): not in this bundle
+	ArrivedAfterCaptureEnd uint64 `json:"arrived_after_capture_end"`
+	// bytes by which the bundle exceeds the per-incident cap (0 = within it):
+	// non-event files are written first and events get the remainder, but
+	// events always keep a floor share and analysis.json is not trimmed
+	SizeCapOvershootBytes int64 `json:"size_cap_overshoot_bytes,omitempty"`
 	Notes              []string          `json:"notes"`
 }
 

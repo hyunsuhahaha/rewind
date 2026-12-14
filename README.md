@@ -123,7 +123,7 @@ REWIND의 접근:
 
 ## 빠른 시작
 
-- 실행: Linux 5.8+ (BTF), cgroup v2, PSI, root 또는 `CAP_BPF`+`CAP_PERFMON`. cgroup iterator는 6.1+ (미지원 시 cgroup 파일로 대체). 블록 지연은 5.11+ (그 전 커널은 tracepoint 인자가 달라 해당 hook을 실패로 보고하고 기록하지 않음). 실제로 검증한 커널은 6.6(WSL2)과 7.0(VirtualBox)뿐
+- 실행: Linux 5.8+ (BTF), cgroup v2, PSI, root 또는 `CAP_BPF`+`CAP_PERFMON`. cgroup iterator는 6.1+ (미지원 시 cgroup 파일로 대체). 프로세스·소켓 BPF iterator는 6.2+ (그 전 커널은 `/proc`·sock_diag로 대체되어 소켓 재구성 정확도가 떨어짐). 블록 지연은 5.11+ (그 전 커널은 tracepoint 인자가 달라 해당 hook을 실패로 보고하고 기록하지 않음). 실제로 검증한 커널은 6.6(WSL2)과 7.0(VirtualBox)뿐
 - 빌드: Go 1.22+, clang 14+, bpftool, Node 18+
 
 ```bash

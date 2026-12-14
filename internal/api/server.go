@@ -7,7 +7,9 @@ import (
 	"crypto/subtle"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -49,8 +51,8 @@ type Server struct {
 	// Token, if set, is required (Bearer) for state-changing requests.
 	Token string
 	// ReadToken, if set, is required (Bearer) from non-loopback clients for
-	// every request except /readyz: bundles hold process lists, command
-	// names and socket tables of the whole node.
+	// every request except /readyz and /livez: bundles hold process lists,
+	// command names and socket tables of the whole node.
 	ReadToken string
 	// AllowedHosts: host names (besides IP literals and localhost) accepted
 	// in the Host header. Anything else is refused: a DNS-rebinding page
@@ -59,8 +61,27 @@ type Server struct {
 
 	mu      sync.Mutex
 	cache   map[string]any
-	order   []string      // cache keys, oldest first
-	analyze chan struct{} // one reanalysis at a time
+	order   []string                 // cache keys, oldest first
+	loading map[string]chan struct{} // state decodes in flight, by cache key
+	analyze chan struct{}            // one reanalysis at a time
+	heavy   chan struct{}            // bundle decodes (events, timeline, state) in flight
+}
+
+// maxHeavyReads bounds concurrent bundle decodes: each can hold tens of MB
+// and the pod has 256 MiB (GOMEMLIMIT 200 MiB) next to 64 MiB of buffers.
+const maxHeavyReads = 2
+
+// heavyRead takes a decode slot or answers 503 with Retry-After. The caller
+// must call the returned release when done.
+func (s *Server) heavyRead(w http.ResponseWriter) (release func(), ok bool) {
+	select {
+	case s.heavy <- struct{}{}:
+		return func() { <-s.heavy }, true
+	default:
+		w.Header().Set("Retry-After", "1")
+		errJSON(w, http.StatusServiceUnavailable, "busy: too many bundle reads in progress, retry shortly")
+		return nil, false
+	}
 }
 
 // cache bounds: decoded bundle state (keyframes + socket events) is the
@@ -101,7 +122,9 @@ func (s *Server) cachePut(key string, v any) {
 
 func (s *Server) Handler() http.Handler {
 	s.cache = map[string]any{}
+	s.loading = map[string]chan struct{}{}
 	s.analyze = make(chan struct{}, 1)
+	s.heavy = make(chan struct{}, maxHeavyReads)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/status", s.status)
 	mux.HandleFunc("GET /readyz", s.ready)
@@ -129,7 +152,7 @@ func (s *Server) Handler() http.Handler {
 		errJSON(w, http.StatusNotFound, "no such endpoint")
 	})
 	mux.Handle("GET /", UI())
-	return secHeaders(HostGuard(readGuard(mux, s.ReadToken, s.Token), s.AllowedHosts))
+	return secHeaders(HostGuard(ReadGuard(mux, s.ReadToken, s.Token), s.AllowedHosts))
 }
 
 // HostGuard refuses requests whose Host header is a name other than
@@ -156,14 +179,16 @@ func HostGuard(h http.Handler, allowed []string) http.Handler {
 	})
 }
 
-// readGuard requires the read (or control) token from non-loopback clients.
-// Loopback stays open so `kubectl port-forward` and node-local tools work.
-func readGuard(h http.Handler, read, control string) http.Handler {
+// ReadGuard requires the read (or control) token from non-loopback clients
+// (agent, serve, console). Loopback stays open so `kubectl port-forward` and
+// node-local tools work; a request relayed by a local proxy is not loopback
+// (IsLoopbackClient).
+func ReadGuard(h http.Handler, read, control string) http.Handler {
 	if read == "" {
 		return h
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/readyz" || r.URL.Path == "/livez" || isLoopbackRemote(r) {
+		if r.URL.Path == "/readyz" || r.URL.Path == "/livez" || IsLoopbackClient(r) {
 			h.ServeHTTP(w, r)
 			return
 		}
@@ -175,12 +200,6 @@ func readGuard(h http.Handler, read, control string) http.Handler {
 		}
 		errJSON(w, http.StatusUnauthorized, "missing or wrong bearer token")
 	})
-}
-
-func isLoopbackRemote(r *http.Request) bool {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	ip := net.ParseIP(host)
-	return err == nil && ip != nil && ip.IsLoopback()
 }
 
 // UI serves the embedded dashboard (SPA: unknown paths get index.html).
@@ -304,7 +323,11 @@ func (s *Server) trigger(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Note string `json:"note"`
 	}
-	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body)
+	// an empty body is a trigger without a note; anything else must parse
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		errJSON(w, 400, "bad request: "+err.Error())
+		return
+	}
 	res := s.Live.ManualTrigger(body.Note)
 	code := 202
 	if !res.Accepted {
@@ -365,11 +388,23 @@ type evOut struct {
 	event.JSON
 }
 
+// sort=value keeps the top offset+limit events in memory: bound the window
+// (the in-loop trim then holds at most 2*maxValueWindow events)
+const (
+	maxValueWindow = 10000
+	minValueKeep   = 1000
+)
+
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	d, ok := s.dir(w, r)
 	if !ok {
 		return
 	}
+	release, ok := s.heavyRead(w)
+	if !ok {
+		return
+	}
+	defer release()
 	q := r.URL.Query()
 	typ := q.Get("type")
 	pid, _ := strconv.ParseUint(q.Get("pid"), 10, 32)
@@ -381,7 +416,15 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 || limit > 2000 {
 		limit = 200
 	}
+	if offset < 0 {
+		offset = 0
+	}
 	sortBy := q.Get("sort") // "" (time) | "value"
+	keep := max(offset+limit, minValueKeep)
+	if sortBy == "value" && offset+limit > maxValueWindow {
+		errJSON(w, 400, fmt.Sprintf("sort=value: offset+limit must be <= %d", maxValueWindow))
+		return
+	}
 	var out []evOut
 	total := 0
 	for _, ph := range phases(q.Get("phase")) {
@@ -394,9 +437,9 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			total++
 			if sortBy == "value" {
 				out = append(out, evOut{ph, e})
-				if len(out) > 20000 { // bound memory: keep the top values only
+				if len(out) >= 2*keep { // bound memory: keep the top values only
 					sort.Slice(out, func(i, j int) bool { return out[i].DelayNs+out[i].LatencyNs > out[j].DelayNs+out[j].LatencyNs })
-					out = out[:offset+limit]
+					out = out[:keep]
 				}
 				return true
 			}
@@ -429,6 +472,11 @@ func (s *Server) eventDetail(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	release, ok := s.heavyRead(w)
+	if !ok {
+		return
+	}
+	defer release()
 	ph := r.PathValue("phase")
 	if ph != "pre" && ph != "post" {
 		errJSON(w, 400, "phase must be pre or post")
@@ -487,6 +535,9 @@ func (s *Server) eventDetail(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// maxBucketMs: one day; keeps bucket_ms*1e6 far from uint64 overflow
+const maxBucketMs = 86_400_000
+
 type bucket struct {
 	TMonoNs uint64             `json:"t_mono_ns"`
 	Counts  map[string]int     `json:"counts"`
@@ -499,8 +550,12 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	bms, _ := strconv.Atoi(r.URL.Query().Get("bucket_ms"))
-	if bms < 100 {
+	if bms <= 0 {
 		bms = 1000
+	}
+	if bms < 100 || bms > maxBucketMs {
+		errJSON(w, 400, fmt.Sprintf("bucket_ms must be between 100 and %d", maxBucketMs))
+		return
 	}
 	key := fmt.Sprintf("tl:%s:%d", d, bms)
 	s.mu.Lock()
@@ -510,6 +565,11 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Unlock()
+	release, ok := s.heavyRead(w)
+	if !ok {
+		return
+	}
+	defer release()
 	m, err := bundle.ReadManifest(d)
 	if err != nil {
 		errJSON(w, 500, err.Error())
@@ -613,6 +673,49 @@ type stateData struct {
 	evFirst uint64
 }
 
+// loadState returns the decoded state of bundle d from the cache, or decodes
+// it once: concurrent requests for the same bundle wait for that decode
+// instead of each holding their own copy.
+func (s *Server) loadState(d string) (*stateData, int, error) {
+	key := "state:" + d
+	for {
+		s.mu.Lock()
+		if sd, _ := s.cache[key].(*stateData); sd != nil {
+			s.mu.Unlock()
+			return sd, 200, nil
+		}
+		if ch := s.loading[key]; ch != nil {
+			s.mu.Unlock()
+			<-ch // then retry: the cache holds it unless that decode failed
+			continue
+		}
+		ch := make(chan struct{})
+		s.loading[key] = ch
+		s.mu.Unlock()
+		sd, code, err := decodeState(d)
+		s.mu.Lock()
+		if err == nil {
+			s.cachePut(key, sd)
+		}
+		delete(s.loading, key)
+		close(ch)
+		s.mu.Unlock()
+		return sd, code, err
+	}
+}
+
+func decodeState(d string) (*stateData, int, error) {
+	kfs, err := bundle.ReadKeyframes(d)
+	if err != nil {
+		return nil, 404, fmt.Errorf("no state keyframes in this bundle: %w", err)
+	}
+	evs, first, err := bundle.ReadSockEvents(d)
+	if err != nil {
+		return nil, 500, err
+	}
+	return &stateData{kfs: kfs, evs: evs, evFirst: first}, 200, nil
+}
+
 // state rewinds the bundle's state to ?at=<mono ns> (default: the trigger):
 // sockets = nearest keyframe + tcp_state events, processes = nearest keyframe.
 func (s *Server) state(w http.ResponseWriter, r *http.Request) {
@@ -620,25 +723,15 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	key := "state:" + d
-	s.mu.Lock()
-	sd, _ := s.cache[key].(*stateData)
-	s.mu.Unlock()
-	if sd == nil {
-		kfs, err := bundle.ReadKeyframes(d)
-		if err != nil {
-			writeJSON(w, 404, map[string]string{"error": "no state keyframes in this bundle: " + err.Error()})
-			return
-		}
-		evs, first, err := bundle.ReadSockEvents(d)
-		if err != nil {
-			writeJSON(w, 500, map[string]string{"error": err.Error()})
-			return
-		}
-		sd = &stateData{kfs: kfs, evs: evs, evFirst: first}
-		s.mu.Lock()
-		s.cachePut(key, sd)
-		s.mu.Unlock()
+	release, ok := s.heavyRead(w)
+	if !ok {
+		return
+	}
+	defer release()
+	sd, code, err := s.loadState(d)
+	if err != nil {
+		writeJSON(w, code, map[string]string{"error": err.Error()})
+		return
 	}
 	at, _ := strconv.ParseUint(r.URL.Query().Get("at"), 10, 64)
 	if at == 0 {

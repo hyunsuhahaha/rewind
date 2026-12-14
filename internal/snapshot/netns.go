@@ -1,6 +1,7 @@
 package snapshot
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -163,7 +164,7 @@ func inNetNS(proc string, fn func() error) error {
 		defer target.Close()
 		if err := unix.Setns(int(target.Fd()), unix.CLONE_NEWNET); err != nil {
 			runtime.UnlockOSThread()
-			errc <- fmt.Errorf("setns: %w", err)
+			errc <- &setnsError{err}
 			return
 		}
 		ferr := fn()
@@ -175,6 +176,20 @@ func inNetNS(proc string, fn func() error) error {
 		errc <- ferr
 	}()
 	return <-errc
+}
+
+// setnsError: setns(2) into the target netns failed (as opposed to opening
+// /proc/<pid>/ns/net, or fn failing inside the netns).
+type setnsError struct{ err error }
+
+func (e *setnsError) Error() string { return "setns: " + e.err.Error() }
+func (e *setnsError) Unwrap() error { return e.err }
+
+// setnsRefused: the setns call itself returned EPERM, i.e. the agent lacks
+// CAP_SYS_ADMIN; that is the same for every namespace.
+func setnsRefused(err error) bool {
+	var se *setnsError
+	return errors.As(err, &se) && errors.Is(se.err, unix.EPERM)
 }
 
 // NetNamespaces of the last process table read by the iterator collector.

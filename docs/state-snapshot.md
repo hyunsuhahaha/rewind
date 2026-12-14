@@ -98,10 +98,13 @@
 ### 결정
 
 - **iterator를 쓴다.** 프로세스와 소켓 모두 모든 규모·부하에서 가장 싸고 빠르다.
-- iterator를 쓸 수 없는 커널(BTF 없음, `iter/tcp`는 5.9 미만)에서는 **procfs(프로세스) + sock_diag(소켓)** 으로 돌아간다. 소켓에서는 sock_diag가 procfs보다 2–2.5배 싸다.
+- iterator를 쓸 수 없는 커널에서는 **procfs(프로세스) + sock_diag(소켓)** 으로 돌아간다. 소켓에서는 sock_diag가 procfs보다 2–2.5배 싸다.
+  - iterator가 실제로 로드되는 커널은 **6.2 이상**(BTF 필수)이다. `iter/tcp` 자체는 5.9부터 있지만, `snapiter.bpf.c`가 `task->__state`(5.14에서 `state`에서 이름이 바뀜)와 `mm->rss_stat[i].count`(6.2에서 `rss_stat`이 `percpu_counter` 배열로 바뀐 뒤의 레이아웃)를 읽는다. 그보다 오래된 커널에서는 CO-RE 재배치가 실패해 `LoadIter`가 에러를 내고, 에이전트는 status의 keyframe note("BPF iterators unavailable: ...")를 남기고 procfs + sock_diag로 돈다. 6.2 미만 커널용 분기는 없고, 5.x에서는 검증하지 않았다.
 - 샘플러의 per-process CPU도 키프레임에서 가져온다. 기존의 2초마다 `/proc` 순회를 없앤다(결정 2에서 측정).
 
-> 주의: WSL2 배포판은 PID 네임스페이스 안에서 돈다. iterator가 보는 `task->pid`는 init 네임스페이스 값이라 `/proc`의 PID와 다르다. 레코드에 태스크의 최내곽 네임스페이스 PID(`ns_tid`, `ns_tgid`)를 함께 담아 화면에는 그 값을 쓰고, 커널 이벤트와의 연결에는 호스트 PID를 쓴다. hostPID로 도는 쿠버네티스 에이전트에서는 두 값이 같다.
+> 주의: iterator가 보는 `task->pid`/`tgid`는 init PID 네임스페이스 값(`Process.HostPID`)이다. 레코드에는 **그 태스크 자신의** 최내곽 PID 네임스페이스 번호(`ns_tid`, `ns_tgid`, `snapiter.bpf.c`의 `ns_nr()`)도 담아 `Process.PID`로 둔다. 그래서 컨테이너 안 프로세스의 `PID`는 컨테이너 안에서 보이는 값(주 프로세스는 보통 1)이고 `HostPID`와 다르다. 에이전트가 hostPID로 돌아도 마찬가지다. 에이전트 자신의 네임스페이스에 있는 프로세스(호스트 프로세스, 또는 WSL2 배포판 안의 프로세스)만 `PID`가 에이전트의 `/proc`에 보이는 값과 같다. 노드 안에서 유일한 것은 `HostPID`뿐이므로 프로세스 식별(키프레임 델타의 행 id, RSS 증가·cgroup별 CPU 집계, 지표의 "pid N" 표기, state-summary의 `pid`)과 커널 이벤트와의 연결에는 `HostPID`를 쓴다. procfs 대체 경로에는 `HostPID`가 없어(0) 에이전트 `/proc`의 PID를 쓴다.
+>
+> 프로세스 시작 시각(`start_ns`)은 `task->start_time`, 즉 CLOCK_MONOTONIC이다(커널 이벤트의 `task_start_ns`와 같은 시계). procfs 대체 경로는 `/proc/<pid>/stat`의 starttime(CLOCK_BOOTTIME 기준 clock tick)에서 수집 시점의 CLOCK_BOOTTIME − CLOCK_MONOTONIC(누적 suspend 시간)을 빼서 같은 기준으로 맞춘다. 해상도는 1 tick(10 ms)이고, 프로세스 시작 뒤에 suspend가 있었으면 그 길이만큼 늦게 나온다. 그래서 procfs 경로의 `start_ns`를 이벤트의 `task_start_ns`와 정확히 같다고 비교하면 안 된다(10 ms 이내로 맞춰 봐야 한다).
 
 ## 결정 2. 키프레임 주기: 평상시 2초, 캡처 중 1초 (실험 I-A)
 

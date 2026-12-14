@@ -141,6 +141,25 @@ func kernelAtLeast(maj, min int) (bool, string, error) {
 	return a > maj || (a == maj && b >= min), rel, nil
 }
 
+// lruMapEntries: load-time MaxEntries of the LRU hash maps (bpf/rewind.bpf.c
+// declares smaller sizes). rq_infos: one entry per block request between
+// insert/issue and completion. sched_start (lru backend, kernels < 6.2): one
+// entry per runnable task waiting for a CPU. Kernel memory for both is
+// reported per map in rewind_bpf_map_memlock_bytes.
+var lruMapEntries = map[string]uint32{"rq_infos": 65536, "sched_start": 65536}
+
+// sizeLRUMaps raises the LRU maps of in-flight state to lruMapEntries. When
+// full, LRU eviction drops the OLDEST entries: the slowest block requests and
+// the longest scheduler waits, exactly the ones an incident is about. Same
+// programs, larger maps; the C sizes (8192 / 16384) are not changed.
+func sizeLRUMaps(spec *ebpf.CollectionSpec) {
+	for name, n := range lruMapEntries {
+		if m, ok := spec.Maps[name]; ok && m.MaxEntries < n {
+			m.MaxEntries = n
+		}
+	}
+}
+
 func Load(opts Options) (*Kernel, error) {
 	if err := rlimit.RemoveMemlock(); err != nil {
 		return nil, fmt.Errorf("remove memlock: %w", err)
@@ -155,6 +174,7 @@ func Load(opts Options) (*Kernel, error) {
 		}
 		spec.Maps["events"].MaxEntries = opts.RingBufBytes
 	}
+	sizeLRUMaps(spec)
 	backend, note := opts.SchedBackend, ""
 	switch backend {
 	case "", "auto":

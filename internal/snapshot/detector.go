@@ -43,11 +43,6 @@ type detPoint struct {
 	rss  map[procKey]uint64 // per-process RSS, for growth over the window
 }
 
-type procKey struct {
-	pid   uint32
-	start uint64
-}
-
 type Detector struct {
 	hist   []detPoint
 	prev   *Keyframe
@@ -96,7 +91,10 @@ func (d *Detector) Rearm(name string) {
 	}
 }
 
-// counters: per-interval counts whose normal value is zero; compared as is.
+// counters: counts over one keyframe interval (rates() of the previous and
+// the new keyframe) whose normal value is zero; compared as is, without a
+// baseline ("drops per keyframe"). Compare (incident view) instead sums them
+// over the fault window against a baseline scaled to that window.
 var detCounters = map[string]bool{iOOM: true, iCgOOM: true, iListenOvf: true, iKmsgErr: true}
 
 // Observe feeds the newest periodic keyframe and returns the rules that fired.
@@ -123,7 +121,7 @@ func (d *Detector) Observe(k *Keyframe, rules []StateRule) []StateFire {
 	vals[iKmsgErr] = n
 	rss := make(map[procKey]uint64, len(k.Processes))
 	for _, p := range k.Processes {
-		rss[procKey{p.PID, p.StartNs}] = p.RSSBytes
+		rss[p.key()] = p.RSSBytes
 	}
 	// RSS growth of one process since the oldest point in the window
 	// (same definition as Compare's max_rss_growth_mb)
@@ -142,7 +140,7 @@ func (d *Detector) Observe(k *Keyframe, rules []StateRule) []StateFire {
 		old := d.hist[0].rss
 		var g float64
 		for _, p := range k.Processes {
-			key := procKey{p.PID, p.StartNs}
+			key := p.key()
 			r0, ok := old[key]
 			if !ok {
 				r0, ok = d.firstRSS[key]

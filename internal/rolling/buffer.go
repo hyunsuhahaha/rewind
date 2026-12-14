@@ -104,6 +104,10 @@ type Stats struct {
 	EvictedByBudget    uint64  `json:"evicted_by_budget_events_total"`
 	DroppedNoChunk     uint64  `json:"dropped_no_chunk_total"`
 	PostDropped        uint64  `json:"post_budget_dropped_total"`
+	// LateAfterEnd: records stamped at or before a capture's end that were
+	// read only after EndCaptureAt (still in the BPF ring buffer), so they
+	// went to history instead of the incident's post window
+	LateAfterEnd       uint64  `json:"late_after_capture_end_total"`
 	Capturing          bool    `json:"capturing"`
 	PostEvents         int     `json:"post_events"`
 	PostBytes          int     `json:"post_bytes"`
@@ -131,7 +135,13 @@ type Buffer struct {
 	postLimit  int
 	postFullAt uint64
 
-	appended, evAge, evBudget, dropNoChunk, postDropped uint64
+	// newest record timestamp appended so far (reader progress)
+	newestTs uint64
+	// set by EndCaptureAt: records with ts <= lateUntil arriving afterwards
+	// missed the post window; late counts them for the last capture only
+	lateUntil, late uint64
+
+	appended, evAge, evBudget, dropNoChunk, postDropped, lateTotal uint64
 }
 
 func New(cfg Config) *Buffer {
@@ -230,6 +240,11 @@ func (b *Buffer) Append(rec []byte, ts uint64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.appended++
+	b.newestTs = max(b.newestTs, ts)
+	if !b.capturing && ts <= b.lateUntil {
+		b.late++
+		b.lateTotal++
+	}
 	if b.capturing {
 		if c := b.postChunk(); c != nil {
 			put(c, rec, b.cfg.RecordSize, ts)
@@ -276,6 +291,7 @@ func (b *Buffer) Freeze() *Snapshot {
 	}
 	b.owned += len(s.Chunks)
 	b.capturing = true
+	b.lateUntil, b.late = 0, 0
 	b.post = nil
 	b.postActive = nil
 	b.postFullAt = 0
@@ -295,8 +311,23 @@ func (b *Buffer) PostFull() (bool, uint64) {
 
 // EndCapture stops capture and returns the post-incident snapshot.
 func (b *Buffer) EndCapture() *Snapshot {
+	s, _ := b.EndCaptureAt(nil)
+	return s
+}
+
+// EndCaptureAt is EndCapture with late-arrival accounting: now is read under
+// the buffer lock, so every record in the returned snapshot was appended
+// before the returned end time. Records stamped at or before end that are
+// appended afterwards (still in flight in the kernel ring buffer) go to
+// history and are counted by LateSinceEnd.
+func (b *Buffer) EndCaptureAt(now func() uint64) (*Snapshot, uint64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	var end uint64
+	if now != nil {
+		end = now()
+	}
+	b.lateUntil, b.late = end, 0
 	if b.postActive != nil {
 		if b.postActive.n > 0 {
 			b.post = append(b.post, b.postActive)
@@ -316,7 +347,22 @@ func (b *Buffer) EndCapture() *Snapshot {
 		s.LastTs = s.Chunks[len(s.Chunks)-1].LastTs
 	}
 	b.owned += len(s.Chunks)
-	return s
+	return s, end
+}
+
+// LateSinceEnd returns how many records stamped at or before the last
+// capture's end were appended after EndCaptureAt.
+func (b *Buffer) LateSinceEnd() uint64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.late
+}
+
+// NewestTs returns the newest record timestamp appended so far.
+func (b *Buffer) NewestTs() uint64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.newestTs
 }
 
 // Release returns a snapshot's chunks to the pool.
@@ -365,7 +411,7 @@ func (b *Buffer) Stats() Stats {
 	defer b.mu.Unlock()
 	s := Stats{
 		Appended: b.appended, EvictedByAge: b.evAge, EvictedByBudget: b.evBudget,
-		EvictedEvents: b.evAge + b.evBudget, DroppedNoChunk: b.dropNoChunk, PostDropped: b.postDropped,
+		EvictedEvents: b.evAge + b.evBudget, DroppedNoChunk: b.dropNoChunk, PostDropped: b.postDropped, LateAfterEnd: b.lateTotal,
 		Capturing: b.capturing, AllocatedBytes: b.allocated * b.cfg.ChunkBytes,
 		BudgetBytes: b.maxChunks * b.cfg.ChunkBytes, OwnedBytes: b.owned * b.cfg.ChunkBytes,
 	}

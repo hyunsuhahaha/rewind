@@ -44,12 +44,13 @@ var (
 	descDump            = d("continuous_dump_events_total", "Events written by the continuous baseline dumper.")
 	descCollectionReady = d("collection_ready", "1 when the last enabled state collectors succeeded.")
 	descCollectionError = d("collection_error", "1 when an enabled state collector last failed.", "component")
+	descSamplerErr      = d("sampler_read_errors_total", "procfs reads the per-second sampler could not complete; the signal is invalid for that tick.", "source")
 )
 
 func (c collector) Describe(ch chan<- *prometheus.Desc) {
 	for _, x := range []*prometheus.Desc{descSeen, descFiltered, descSampledOut, descEmitted, descLost, descRecv, descQDrop,
 		descEvicted, descUDrop, descRollBytes, descSnapBytes, descAllocBytes, descOldest, descCapDur, descPersistDur, descBundle,
-		descIncidents, descPersistErr, descTriggers, descState, descGov, descCPU, descRSS, descMapMem, descDump, descCollectionReady, descCollectionError} {
+		descIncidents, descPersistErr, descTriggers, descState, descGov, descCPU, descRSS, descMapMem, descDump, descCollectionReady, descCollectionError, descSamplerErr} {
 		ch <- x
 	}
 }
@@ -121,6 +122,9 @@ func (c collector) Collect(ch chan<- prometheus.Metric) {
 		}
 	}
 	gauge(descCollectionReady, ready)
+	for src, v := range r.smp.ReadErrors() {
+		cnt(descSamplerErr, float64(v), src)
+	}
 	self := sysinfo.ReadSelf()
 	cnt(descCPU, self.CPUSeconds)
 	gauge(descRSS, float64(self.RSSBytes))

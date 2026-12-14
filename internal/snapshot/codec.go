@@ -7,16 +7,20 @@ import (
 	"io"
 )
 
-// ProcID identifies a process across pid reuse.
+// ProcID identifies a process across pid reuse. PID alone is the pid in the
+// process's own pid namespace (iterator): every container has a pid 1, so
+// the host pid is part of the id. Bundles written before HostPID was part of
+// it carry ids without host_pid; Decode matches those on (pid, start).
 type ProcID struct {
 	PID     uint32 `json:"pid"`
 	StartNs uint64 `json:"start_ns"`
+	HostPID uint32 `json:"host_pid,omitempty"`
 }
 
-func (p *Process) ID() ProcID { return ProcID{p.PID, p.StartNs} }
+func (p *Process) ID() ProcID { return ProcID{p.PID, p.StartNs, p.HostPID} }
 
 // SockID identifies a socket: the kernel address when known (iterator),
-// otherwise the 4-tuple plus state class.
+// otherwise netns + 4-tuple + socket inode.
 type SockID struct {
 	Sk  uint64 `json:"sk,omitempty"`
 	Key string `json:"key,omitempty"`
@@ -26,8 +30,14 @@ func (s *Socket) ID() SockID {
 	if s.Sk != 0 {
 		return SockID{Sk: s.Sk}
 	}
-	// two pods can both have 127.0.0.1:8080: the netns is part of the tuple
-	return SockID{Key: fmt.Sprintf("%d/%s:%d>%s:%d", s.NetNS, s.Src, s.SPort, s.Dst, s.DPort)}
+	// two pods can both have 127.0.0.1:8080: the netns is part of the tuple.
+	// SO_REUSEPORT listeners share netns and tuple: the inode tells them apart
+	// (0 only for TIME_WAIT/request socks, whose tuple is unique in a netns).
+	k := fmt.Sprintf("%d/%s:%d>%s:%d", s.NetNS, s.Src, s.SPort, s.Dst, s.DPort)
+	if s.Inode != 0 {
+		k += fmt.Sprintf("#%d", s.Inode)
+	}
+	return SockID{Key: k}
 }
 
 // Frame is one line of state/keyframes.jsonl. The first frame is "full";
@@ -153,6 +163,9 @@ func Decode(r io.Reader) ([]*Keyframe, error) {
 				return out, fmt.Errorf("keyframes: delta frame %d without a full frame", f.Seq)
 			}
 			for _, id := range f.ProcDelete {
+				if _, ok := procs[id]; !ok && id.HostPID == 0 {
+					id = legacyProcID(procs, id)
+				}
 				delete(procs, id)
 			}
 			porder = compact(porder, procs)
@@ -196,6 +209,17 @@ func Decode(r io.Reader) ([]*Keyframe, error) {
 		out = append(out, k)
 	}
 	return out, sc.Err()
+}
+
+// legacyProcID resolves a delete id from a bundle that did not record
+// host_pid: the live process with the same (pid, start).
+func legacyProcID(procs map[ProcID]Process, id ProcID) ProcID {
+	for k := range procs {
+		if k.PID == id.PID && k.StartNs == id.StartNs {
+			return k
+		}
+	}
+	return id
 }
 
 // compact drops ids that are no longer present, keeping order.

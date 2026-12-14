@@ -43,10 +43,6 @@ type Rule struct {
 	Enabled bool    `json:"enabled"`
 }
 
-// MaxBaselineRise: how far above the current baseline quantile one learned
-// value may go while the signal is above the clear level (see Evaluate).
-const MaxBaselineRise = 0.02
-
 type Policy struct {
 	Rules []Rule `json:"rules"`
 }
@@ -110,14 +106,16 @@ func (p Policy) Version() string {
 	return "trig-" + hex.EncodeToString(h[:4])
 }
 
+// signal returns a rule's value and its evidence count; 0 marks the window
+// invalid (no samples, or the sampler could not read the source this tick).
 func signal(s sampler.Sample, name string) (float64, uint64) {
 	switch name {
 	case "psi_cpu_some_pct":
-		return s.CPUSome, 1
+		return s.CPUSome, s.Valid(sampler.SigPSICPU)
 	case "psi_io_some_pct":
-		return s.IOSome, 1
+		return s.IOSome, s.Valid(sampler.SigPSIIO)
 	case "runnable_per_cpu":
-		return s.RunnablePerCPU, 1
+		return s.RunnablePerCPU, s.Valid(sampler.SigCPUStat)
 	case "disk_queue_depth":
 		return s.DiskQueue, 1
 	case "sched_p99_le_us":
@@ -265,16 +263,29 @@ func (e *Engine) Evaluate(s sampler.Sample) []Trigger {
 			st.below = 0
 		} else {
 			st.above = 0
-			if !valid || v < thr*r.ClearRatio {
-				st.below++
+			// hysteresis: re-arm only after Consecutive VALID windows below the
+			// clear level in a row. A valid window between the clear level and
+			// the threshold restarts the count. An invalid window (too few
+			// samples, a failed read; block completions stop during a stall)
+			// is no evidence that the signal cleared: it neither counts nor
+			// resets. A rule over a device that goes idle after firing
+			// re-arms once healthy traffic resumes.
+			if valid {
+				if v < thr*r.ClearRatio {
+					st.below++
+				} else {
+					st.below = 0
+				}
 			}
 			if valid && st.armed {
 				// below the clear level the baseline learns freely; between it
 				// and the threshold (a slow-onset incident looks like this) a
-				// value may raise the baseline by at most MaxBaselineRise, so
-				// the threshold cannot ratchet up ahead of a creeping signal
+				// value is learned as at most the CURRENT baseline quantile.
+				// Such values can hold the baseline but never raise it, so the
+				// threshold cannot ratchet up ahead of a creeping signal (the
+				// earlier "+2% per value" cap compounded: ~4% per minute).
 				if base > 0 && v >= thr*r.ClearRatio {
-					v = min(v, base*(1+MaxBaselineRise))
+					v = min(v, base)
 				}
 				st.learn(v, r.BaselineWindow)
 			}

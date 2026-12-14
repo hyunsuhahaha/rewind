@@ -71,7 +71,40 @@ type Sample struct {
 	Sources map[string]SourceDelta `json:"kernel_sources"`
 	TopCPU  []sysinfo.TopProc      `json:"top_cpu,omitempty"`
 	TopComm []sysinfo.CommShare    `json:"top_comm,omitempty"`
+
+	// Invalid lists the procfs sources (Sig*) whose values in this sample
+	// are not measurements: the read failed this tick, or there is no
+	// successful earlier read to take a delta from. Their fields are 0 and
+	// trigger rules treat the window as invalid, not as a reading.
+	Invalid []string `json:"invalid_signals,omitempty"`
 }
+
+// procfs sources that can be marked invalid in a Sample.
+const (
+	SigPSICPU  = "psi_cpu"
+	SigPSIIO   = "psi_io"
+	SigPSIMem  = "psi_memory"
+	SigCPUStat = "cpu_stat"
+	SigTCPSNMP = "tcp_snmp"
+)
+
+// Valid returns 1 if source sig was measured in this sample, else 0 (an
+// evidence count, as used by the trigger rules).
+func (s Sample) Valid(sig string) uint64 {
+	for _, x := range s.Invalid {
+		if x == sig {
+			return 0
+		}
+	}
+	return 1
+}
+
+// Readers of cumulative procfs counters (replaced in tests).
+var (
+	readPSI      = sysinfo.ReadPSI
+	readTCP      = sysinfo.ReadTCPCounters
+	readCPUTimes = sysinfo.ReadCPUTimes
+)
 
 type KernelReader interface {
 	ReadStats() (kbpf.Stats, error)
@@ -92,7 +125,10 @@ type Sampler struct {
 	prevCPU    sysinfo.CPUTimes
 	prevDisk   map[string]sysinfo.DiskStat
 	prevPSI    [3]sysinfo.PSI
+	prevPSIAt  [3]uint64 // time of the last successful read (0 = none yet)
 	prevTCP    sysinfo.TCPCounters
+	prevTCPOK  bool
+	prevCPUOK  bool
 	prevNSTCP  map[uint32]sysinfo.TCPCounters
 	prevProcs  []sysinfo.ProcCPU
 	prevProcAt uint64
@@ -102,6 +138,9 @@ type Sampler struct {
 
 	// Last full kernel stats (cumulative) for metrics export.
 	LastStats kbpf.Stats
+	// procfs read failures per source (guarded by mu): a failed read keeps
+	// the previous cumulative value and marks the signal invalid for the tick
+	readErrors map[string]uint64
 
 	// ProcSource supplies the per-process CPU table on scan ticks. Default:
 	// a /proc walk. The recorder replaces it with the latest state keyframe
@@ -117,6 +156,27 @@ func New(k KernelReader, ncpu, keep int, clock *event.ClockMap) *Sampler {
 }
 
 var psiRes = [3]string{"cpu", "io", "memory"}
+var psiSig = [3]string{SigPSICPU, SigPSIIO, SigPSIMem}
+
+func (s *Sampler) readError(sig string) {
+	s.mu.Lock()
+	if s.readErrors == nil {
+		s.readErrors = map[string]uint64{}
+	}
+	s.readErrors[sig]++
+	s.mu.Unlock()
+}
+
+// ReadErrors returns the cumulative procfs read failures per source.
+func (s *Sampler) ReadErrors() map[string]uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]uint64, len(s.readErrors))
+	for k, v := range s.readErrors {
+		out[k] = v
+	}
+	return out
+}
 
 func pct(deltaUs uint64, sec float64) float64 {
 	if sec <= 0 {
@@ -177,12 +237,31 @@ func (s *Sampler) Tick(mode string, scanProcs bool) (Sample, bool) {
 		return Sample{}, false
 	}
 	s.LastStats = st
-	cpu, _ := sysinfo.ReadCPUTimes()
-	var psi [3]sysinfo.PSI
-	for i, r := range psiRes {
-		psi[i], _ = sysinfo.ReadPSI(r)
+	// A failed read keeps the previous cumulative value: a zero would wrap
+	// the uint64 delta (PSI read as 100% for this tick and the next).
+	cpu, err := readCPUTimes()
+	cpuOK := err == nil
+	if !cpuOK {
+		s.readError(SigCPUStat)
+		cpu = s.prevCPU
 	}
-	tcp, _ := sysinfo.ReadTCPCounters()
+	var psi [3]sysinfo.PSI
+	var psiOK [3]bool
+	for i, r := range psiRes {
+		p, err := readPSI(r)
+		if err != nil {
+			s.readError(psiSig[i])
+			psi[i] = s.prevPSI[i]
+			continue
+		}
+		psi[i], psiOK[i] = p, true
+	}
+	tcp, err := readTCP()
+	tcpOK := err == nil
+	if !tcpOK {
+		s.readError(SigTCPSNMP)
+		tcp = s.prevTCP
+	}
 	// other network namespaces (pods): /proc/net/snmp shows only the
 	// agent's own, so the retransmit ratio was blind to pod traffic
 	var nsTCP map[uint32]sysinfo.TCPCounters
@@ -202,6 +281,13 @@ func (s *Sampler) Tick(mode string, scanProcs bool) (Sample, bool) {
 
 	defer func() {
 		s.prevMono, s.prevStats, s.prevHists, s.prevCPU, s.prevPSI, s.prevTCP = now, st, hs, cpu, psi, tcp
+		s.prevCPUOK = s.prevCPUOK || cpuOK
+		s.prevTCPOK = s.prevTCPOK || tcpOK
+		for i := range psiOK {
+			if psiOK[i] {
+				s.prevPSIAt[i] = now
+			}
+		}
 		s.prevNSTCP = nsTCP
 		s.prevDisk = make(map[string]sysinfo.DiskStat, len(disks))
 		for _, d := range disks {
@@ -224,7 +310,7 @@ func (s *Sampler) Tick(mode string, scanProcs bool) (Sample, bool) {
 		smp.TsWall = cp.Wall.UTC().Format("2006-01-02T15:04:05.000Z07:00")
 	}
 	// counters only: a backwards step (iowait may decrease, proc(5)) reads as 0, not a uint64 wrap
-	if cpu.Total > s.prevCPU.Total {
+	if cpuOK && s.prevCPUOK && cpu.Total > s.prevCPU.Total {
 		dt := float64(cpu.Total - s.prevCPU.Total)
 		smp.CPUUtil = round2(min(cdelta(s.prevCPU.Busy, cpu.Busy)/dt, 1))
 		smp.CPUSteal = round2(min(cdelta(s.prevCPU.Steal, cpu.Steal)/dt, 1))
@@ -241,14 +327,30 @@ func (s *Sampler) Tick(mode string, scanProcs bool) (Sample, bool) {
 			smp.DiskIOPS = round2(float64(d.IOs-p.IOs) / sec)
 		}
 	}
-	if cpu.ProcsRunning > 0 {
+	if !cpuOK {
+		smp.Invalid = append(smp.Invalid, SigCPUStat)
+	} else if cpu.ProcsRunning > 0 {
 		smp.RunnablePerCPU = round2(float64(cpu.ProcsRunning-1) / float64(max(1, s.ncpu)))
 	}
-	smp.CPUSome = pct(psi[0].SomeTotalUs-s.prevPSI[0].SomeTotalUs, sec)
-	smp.IOSome = pct(psi[1].SomeTotalUs-s.prevPSI[1].SomeTotalUs, sec)
-	smp.IOFull = pct(psi[1].FullTotalUs-s.prevPSI[1].FullTotalUs, sec)
-	smp.MemSome = pct(psi[2].SomeTotalUs-s.prevPSI[2].SomeTotalUs, sec)
-	smp.CPUAvg10, smp.IOAvg10 = psi[0].SomeAvg10, psi[1].SomeAvg10
+	// PSI: each resource over the time since its own last successful read
+	// (a delta spanning a failed tick must not be divided by one interval)
+	var psiPct [3][2]float64
+	for i := range psi {
+		p, at := s.prevPSI[i], s.prevPSIAt[i]
+		if !psiOK[i] || at == 0 || psi[i].SomeTotalUs < p.SomeTotalUs || psi[i].FullTotalUs < p.FullTotalUs {
+			smp.Invalid = append(smp.Invalid, psiSig[i])
+			continue
+		}
+		el := float64(now-at) / 1e9
+		psiPct[i] = [2]float64{pct(psi[i].SomeTotalUs-p.SomeTotalUs, el), pct(psi[i].FullTotalUs-p.FullTotalUs, el)}
+	}
+	smp.CPUSome, smp.IOSome, smp.IOFull, smp.MemSome = psiPct[0][0], psiPct[1][0], psiPct[1][1], psiPct[2][0]
+	if psiOK[0] {
+		smp.CPUAvg10 = psi[0].SomeAvg10
+	}
+	if psiOK[1] {
+		smp.IOAvg10 = psi[1].SomeAvg10
+	}
 
 	var d [2][kbpf.HistSlots]uint64
 	for k := 0; k < 2; k++ {
@@ -266,8 +368,12 @@ func (s *Sampler) Tick(mode string, scanProcs bool) (Sample, bool) {
 	}
 	smp.TCPRetxEvents = st.Get(kbpf.SrcTCPRetx, kbpf.StSeen) - s.prevStats.Get(kbpf.SrcTCPRetx, kbpf.StSeen)
 	smp.TCPStateEvents = st.Get(kbpf.SrcTCPState, kbpf.StSeen) - s.prevStats.Get(kbpf.SrcTCPState, kbpf.StSeen)
-	smp.TCPOutSegs = tcp.OutSegs - s.prevTCP.OutSegs
-	smp.TCPRetransSegs = tcp.RetransSegs - s.prevTCP.RetransSegs
+	if tcpOK && s.prevTCPOK && tcp.OutSegs >= s.prevTCP.OutSegs && tcp.RetransSegs >= s.prevTCP.RetransSegs {
+		smp.TCPOutSegs = tcp.OutSegs - s.prevTCP.OutSegs
+		smp.TCPRetransSegs = tcp.RetransSegs - s.prevTCP.RetransSegs
+	} else {
+		smp.Invalid = append(smp.Invalid, SigTCPSNMP)
+	}
 	for ino, c := range nsTCP { // per-netns deltas: a pod that comes or goes adds nothing
 		if p, ok := s.prevNSTCP[ino]; ok && c.OutSegs >= p.OutSegs && c.RetransSegs >= p.RetransSegs {
 			smp.TCPOutSegs += c.OutSegs - p.OutSegs

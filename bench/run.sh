@@ -39,7 +39,7 @@ run_one() { # rep cond
     for _ in $(seq 1 50); do curl -sf "$API/api/status" >/dev/null && break; sleep 0.2; done
   fi
   sleep "$WARM"
-  [ "$cond" = incident ] && curl -sf -XPOST "$API/api/trigger" -d '{"note":"bench"}' >/dev/null
+  [ "$cond" = incident ] && curl -sf -XPOST "$API/api/trigger" -H "Content-Type: application/json" -d '{"note":"bench"}' >/dev/null
   local c0=0 w0=0 s0=0 e0=0 l0=0
   if [ -n "$AGENT" ]; then
     c0=$(proc_cpu $AGENT); w0=$(proc_wbytes $AGENT)
