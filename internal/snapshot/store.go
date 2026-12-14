@@ -164,7 +164,8 @@ type entry struct {
 // mostly idle node the changes are a small fraction of the table). Evicting
 // the oldest entry folds its successor into a new full base. Evictions are
 // counted, never silent. MaxBytes bounds the ring plus the materialised
-// newest keyframe (cur); Window's copies for a bundle are outside it.
+// newest keyframe (cur). Frozen exports pin compact entries outside that
+// budget until persistence completes; they replay full tables one at a time.
 type Store struct {
 	mu       sync.Mutex
 	ring     []entry

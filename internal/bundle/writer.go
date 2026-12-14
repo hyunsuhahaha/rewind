@@ -54,8 +54,11 @@ type Input struct {
 	Loss         Loss
 	// State keyframes overlapping the incident (the last one before the
 	// pre window is included as the reconstruction base).
-	Keyframes     []*snapshot.Keyframe
-	KeyframeDelta bool // encode keyframes as row-level deltas after the first
+	Keyframes []*snapshot.Keyframe
+	// FrozenKeyframes is the compact, replayable live-store window. It takes
+	// precedence over Keyframes and avoids expanding the full history at once.
+	FrozenKeyframes *snapshot.WindowSnapshot
+	KeyframeDelta   bool // encode keyframes as row-level deltas after the first
 }
 
 // AnalyzeFunc runs the investigation engine over a written (unpublished) bundle dir.
@@ -142,13 +145,20 @@ func Write(lim Limits, in Input, analyze AnalyzeFunc) (dir string, m Manifest, e
 	}
 	var side []FileEntry // after the event files, in this order
 	names := []string{"metrics.json", "capture-stats.json"}
-	if len(in.Keyframes) > 0 {
-		if err := writeKeyframes(filepath.Join(tmp, "state-keyframes.jsonl.gz"), in.Keyframes, in.KeyframeDelta); err != nil {
+	frames, frameCount := snapshot.Frames(in.Keyframes), len(in.Keyframes)
+	if in.FrozenKeyframes != nil {
+		frames, frameCount = in.FrozenKeyframes.Walk, in.FrozenKeyframes.Len()
+	}
+	if frameCount > 0 {
+		if err := writeKeyframeSource(filepath.Join(tmp, "state-keyframes.jsonl.gz"), frames, in.KeyframeDelta); err != nil {
 			return fail(fmt.Errorf("write keyframes: %w", err))
 		}
 		evs := sockEvents(preRecs, postRecs)
 		so, lost := in.Loss.KernelSampledOut["tcp_state"], in.Loss.KernelLost["tcp_state"]
-		sum := snapshot.Summarize(in.Keyframes, evs, in.Trigger.TsMonoNs, so, lost)
+		sum, err := snapshot.SummarizeSource(frames, evs, in.Trigger.TsMonoNs, so, lost)
+		if err != nil {
+			return fail(fmt.Errorf("summarize keyframes: %w", err))
+		}
 		if err := writeJSON(filepath.Join(tmp, "state-summary.json"), sum); err != nil {
 			return fail(err)
 		}
@@ -454,14 +464,14 @@ func RecoverPartial(dir string) []string {
 	return out
 }
 
-func writeKeyframes(path string, kfs []*snapshot.Keyframe, delta bool) error {
+func writeKeyframeSource(path string, source snapshot.FrameSource, delta bool) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640)
 	if err != nil {
 		return err
 	}
 	gz, _ := gzip.NewWriterLevel(f, gzip.BestSpeed)
 	bw := bufio.NewWriterSize(gz, 256<<10)
-	err = snapshot.Encode(bw, kfs, delta)
+	err = snapshot.EncodeSource(bw, source, delta)
 	if e := bw.Flush(); err == nil {
 		err = e
 	}
