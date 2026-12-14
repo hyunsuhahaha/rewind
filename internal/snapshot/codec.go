@@ -72,9 +72,15 @@ func header(k *Keyframe, typ string) Frame {
 
 // Encode writes keyframes as JSON lines; delta=false writes every keyframe in full.
 func Encode(w io.Writer, kfs []*Keyframe, delta bool) error {
+	return EncodeSource(w, Frames(kfs), delta)
+}
+
+// EncodeSource preserves the existing on-disk full/delta format without
+// retaining a materialised table for every frame in the window.
+func EncodeSource(w io.Writer, source FrameSource, delta bool) error {
 	enc := json.NewEncoder(w)
 	var prev *Keyframe
-	for _, k := range kfs {
+	return source(func(k *Keyframe) error {
 		var f Frame
 		if prev == nil || !delta {
 			f = header(k, "full")
@@ -88,8 +94,8 @@ func Encode(w io.Writer, kfs []*Keyframe, delta bool) error {
 			return err
 		}
 		prev = k
-	}
-	return nil
+		return nil
+	})
 }
 
 func diffProcs(a, b []Process) ([]Process, []ProcID) {
