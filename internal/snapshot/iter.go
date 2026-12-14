@@ -2,7 +2,6 @@ package snapshot
 
 import (
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"io"
 	"net/netip"
@@ -28,7 +27,7 @@ type Iter struct {
 	// per-netns walk (netns.go): namespaces seen in the last process table
 	self    uint32
 	nsRefs  []NetNSRef
-	noSetns bool // setns refused once (no CAP_SYS_ADMIN): use procfs for other netns
+	noSetns bool // setns(2) returned EPERM (no CAP_SYS_ADMIN): use procfs for every other netns
 	// HostNetNSOnly: skip the other namespaces (comparison runs)
 	HostNetNSOnly bool
 	NSCost  NetNSCost
@@ -202,9 +201,12 @@ func (it *Iter) Sockets() ([]Socket, Cost, error) {
 				continue
 			}
 			nc.LastError = err.Error()
-			// EPERM: setns without CAP_SYS_ADMIN; EACCES: opening ns/net
-			// without ptrace access. Neither changes for the next netns.
-			if errors.Is(err, unix.EPERM) || errors.Is(err, unix.EACCES) {
+			// Only setns(2) itself refusing with EPERM proves the agent lacks
+			// CAP_SYS_ADMIN, which holds for every netns. Opening one
+			// process's ns/net (EACCES without ptrace access to it) or a
+			// process that exited says nothing about the others: this netns
+			// alone falls back to /proc/<pid>/net/tcp below.
+			if setnsRefused(err) {
 				it.noSetns = true
 			}
 		}

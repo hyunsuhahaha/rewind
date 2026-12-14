@@ -163,12 +163,14 @@ type entry struct {
 // is held as row-level changes against its predecessor (experiment I: on a
 // mostly idle node the changes are a small fraction of the table). Evicting
 // the oldest entry folds its successor into a new full base. Evictions are
-// counted, never silent.
+// counted, never silent. MaxBytes bounds the ring plus the materialised
+// newest keyframe (cur); Window's copies for a bundle are outside it.
 type Store struct {
 	mu       sync.Mutex
 	ring     []entry
 	cur      *Keyframe // newest keyframe, materialised (diff base, Latest)
 	bytes    int
+	curBytes int // cur's size when it is not also the ring's full entry
 	MaxAgeNs uint64
 	MaxBytes int
 	// Delta=false stores every keyframe in full (comparison baseline).
@@ -217,7 +219,11 @@ func (s *Store) Add(k *Keyframe) {
 	s.ring = append(s.ring, e)
 	s.bytes += e.bytes
 	s.cur = k
-	for len(s.ring) > 1 && (s.bytes > s.MaxBytes || (s.MaxAgeNs > 0 && e.ts > s.ring[0].ts && e.ts-s.ring[0].ts > s.MaxAgeNs)) {
+	s.curBytes = 0
+	if e.full != k {
+		s.curBytes = k.MemBytes()
+	}
+	for len(s.ring) > 1 && (s.bytes+s.curBytes > s.MaxBytes || (s.MaxAgeNs > 0 && e.ts > s.ring[0].ts && e.ts-s.ring[0].ts > s.MaxAgeNs)) {
 		s.evictOldest()
 	}
 }
@@ -226,7 +232,14 @@ func (s *Store) evictOldest() {
 	old := s.ring[0]
 	s.bytes -= old.bytes
 	if len(s.ring) > 1 && s.ring[1].d != nil {
-		nb := apply(old.full, s.ring[1].d)
+		var nb *Keyframe
+		if len(s.ring) == 2 {
+			// the successor is the newest keyframe: cur already is its
+			// materialisation, so share it instead of holding two copies
+			nb, s.curBytes = s.cur, 0
+		} else {
+			nb = apply(old.full, s.ring[1].d)
+		}
 		s.bytes -= s.ring[1].bytes
 		s.ring[1].full, s.ring[1].d, s.ring[1].bytes = nb, nil, nb.MemBytes()
 		s.bytes += s.ring[1].bytes
@@ -238,14 +251,19 @@ func (s *Store) evictOldest() {
 
 // Window returns materialised keyframes with Ts in [from, to], plus the last
 // keyframe before `from` (the base needed to reconstruct state at `from`).
+// Every returned keyframe is a full copy (the newest one is shared with the
+// store): while the caller holds them, memory grows by about one full table
+// per keyframe in the window, beyond MaxBytes (docs/limitations.md).
 func (s *Store) Window(from, to uint64) []*Keyframe {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []*Keyframe
 	var prev, base *Keyframe
-	for _, e := range s.ring {
+	for i, e := range s.ring {
 		k := e.full
-		if k == nil {
+		if k == nil && i == len(s.ring)-1 {
+			k = s.cur // already materialised
+		} else if k == nil {
 			k = apply(prev, e.d)
 		}
 		prev = k
@@ -277,7 +295,8 @@ type StoreStats struct {
 	Evicted   uint64 `json:"evicted"`
 	OldestAge uint64 `json:"oldest_age_ns"`
 	Delta     bool   `json:"delta"`
-	// The newest keyframe is also kept materialised (diff base); not in Bytes.
+	// The newest keyframe is also kept materialised (diff base); not in
+	// Bytes, but counted against MaxBytes together with it.
 	CurrentBytes int `json:"current_bytes"`
 }
 
@@ -285,9 +304,7 @@ func (s *Store) Stats(now uint64) StoreStats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := StoreStats{Keyframes: len(s.ring), Bytes: s.bytes, MaxBytes: s.MaxBytes, Evicted: s.Evicted, Delta: s.Delta}
-	if s.cur != nil && len(s.ring) > 1 {
-		st.CurrentBytes = s.cur.MemBytes()
-	}
+	st.CurrentBytes = s.curBytes
 	if len(s.ring) > 0 && now > s.ring[0].ts {
 		st.OldestAge = now - s.ring[0].ts
 	}

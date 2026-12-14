@@ -14,10 +14,15 @@ import (
 
 // Process is one thread group at the keyframe instant.
 type Process struct {
-	PID  uint32 `json:"pid"`            // as seen in the agent's /proc (pid namespace)
-	PPID uint32 `json:"ppid,omitempty"` // procfs only
-	// HostPID/HostPPID are init-namespace ids (iterator only). Kernel events carry
-	// these, so they are the join key. On a host-PID agent they equal PID/PPID.
+	// PID: iterator: the pid in the process's own innermost pid namespace
+	// (a container's main process is usually 1); procfs: the pid in the
+	// agent's /proc. Not unique on a node with containers: use HostKey.
+	PID  uint32 `json:"pid"`
+	PPID uint32 `json:"ppid,omitempty"` // the parent's PID (same namespace caveat)
+	// HostPID/HostPPID are init-namespace ids (iterator only; 0 under the
+	// procfs fallback). Kernel events carry these, so they are the join key.
+	// They differ from PID/PPID for every containerised process, even when
+	// the agent itself runs with hostPID.
 	HostPID  uint32 `json:"host_pid,omitempty"`
 	HostPPID uint32 `json:"host_ppid,omitempty"`
 	Comm    string `json:"comm"`
@@ -28,11 +33,16 @@ type Process struct {
 	DThreads       uint32 `json:"d_threads,omitempty"`
 	CPUNs          uint64 `json:"cpu_ns"` // cumulative CPU time of all live threads
 	RSSBytes       uint64 `json:"rss_bytes"`
-	StartNs        uint64 `json:"start_ns"` // boot-based start time; (pid,start) identifies a process
-	CgroupID       uint64 `json:"cgroup_id,omitempty"`
-	NetNS          uint32 `json:"netns,omitempty"` // network namespace inode
-	CtxSwVol       uint64 `json:"ctxsw_voluntary,omitempty"`
-	CtxSwInvol     uint64 `json:"ctxsw_involuntary,omitempty"`
+	// StartNs: task start time on CLOCK_MONOTONIC (task->start_time, the
+	// clock kernel events use for task_start_ns). The procfs fallback
+	// converts /proc/<pid>/stat starttime (CLOCK_BOOTTIME, clock ticks) to
+	// this base, so it has tick (10 ms) granularity and is off by any suspend
+	// that happened after the process started. (pid, start) identifies a process.
+	StartNs    uint64 `json:"start_ns"`
+	CgroupID   uint64 `json:"cgroup_id,omitempty"`
+	NetNS      uint32 `json:"netns,omitempty"` // network namespace inode
+	CtxSwVol   uint64 `json:"ctxsw_voluntary,omitempty"`
+	CtxSwInvol uint64 `json:"ctxsw_involuntary,omitempty"`
 	// File descriptors (iterator only): lowest possibly-free fd, allocated
 	// table size, RLIMIT_NOFILE soft limit (0 = unlimited/unknown).
 	FDNext  uint32 `json:"fd_next,omitempty"`
@@ -57,8 +67,14 @@ type Socket struct {
 	Cwnd    uint32     `json:"cwnd,omitempty"`
 	UID     uint32     `json:"uid"`
 	Full    bool       `json:"full"` // queues/rtt valid (not TIME_WAIT / SYN_RECV minisock)
+	// Inode of the socket (procfs, sock_diag; 0 for TIME_WAIT/request socks):
+	// the identity of rows without a kernel address. SO_REUSEPORT listeners
+	// share a 4-tuple and differ only here.
+	Inode uint32 `json:"inode,omitempty"`
 	// Source is "event" when reconstruction changed or added this row after the keyframe:
 	// its state is current but queue/rtt values are from the keyframe (or unknown).
+	// "event_by_tuple": a row without kernel address joined to an event by
+	// 4-tuple; "keyframe_untracked": such a row no event touched.
 	Source string `json:"source,omitempty"`
 }
 
@@ -71,6 +87,15 @@ type Key struct {
 }
 
 func (s *Socket) Key() Key { return Key{s.Src, s.SPort, s.Dst, s.DPort} }
+
+// HostKey is the process's node-unique pid: HostPID, or PID when the
+// collector has no host pid (procfs fallback, where PID is the agent's view).
+func (p *Process) HostKey() uint32 {
+	if p.HostPID != 0 {
+		return p.HostPID
+	}
+	return p.PID
+}
 
 var TCPStateName = [...]string{"", "ESTABLISHED", "SYN_SENT", "SYN_RECV", "FIN_WAIT1", "FIN_WAIT2", "TIME_WAIT", "CLOSE", "CLOSE_WAIT", "LAST_ACK", "LISTEN", "CLOSING", "NEW_SYN_RECV"}
 

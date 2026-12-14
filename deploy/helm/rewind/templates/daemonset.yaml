@@ -7,6 +7,13 @@ data:
   policy.json: {{ .Values.policy | quote }}
 ---
 {{- end }}
+{{- $loopback := eq .Values.service.listen "127.0.0.1" }}
+{{- if and $loopback (not .Values.hostNetwork) }}
+{{- fail "service.listen=127.0.0.1 needs hostNetwork=true: without it the kubelet probes the pod IP, the pod never becomes ready and liveness restarts it. Set service.listen=0.0.0.0 (with auth.existingSecret) or hostNetwork=true" }}
+{{- end }}
+{{- if and (not $loopback) (not .Values.auth.existingSecret) (not .Values.auth.allowUnauthenticatedReads) }}
+{{- fail "service.listen beyond 127.0.0.1 needs auth.existingSecret (read + control tokens): otherwise any client that reaches the port reads the node's process lists, socket tables and bundles. Set auth.allowUnauthenticatedReads=true to accept that (lab only)" }}
+{{- end }}
 {{- $genAuth := and (not .Values.auth.existingSecret) .Values.auth.generateControlToken }}
 {{- if $genAuth }}
 {{- $name := printf "%s-control-token" .Release.Name }}
@@ -41,8 +48,9 @@ spec:
     metadata:
       labels: { app.kubernetes.io/name: rewind }
       {{- /* a read token makes /metrics answer 401 to an annotation-based
-             scraper: configure that scrape with the token instead */}}
-      {{- if and (ne .Values.service.listen "127.0.0.1") (not .Values.auth.existingSecret) }}
+             scraper: configure that scrape with the token instead. Only an
+             explicit allowUnauthenticatedReads install gets the annotations */}}
+      {{- if and (not $loopback) (not .Values.auth.existingSecret) }}
       annotations:
         prometheus.io/scrape: "true"
         prometheus.io/port: "{{ .Values.service.port }}"

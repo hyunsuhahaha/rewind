@@ -42,7 +42,7 @@ for w in "${STAGES[@]}"; do
   for _ in $(seq 1 10); do sample "s$w" "$w"; sleep 2; done
   if [ "$w" = 24 ]; then
     log "manual trigger under load (snapshot during flood)"
-    curl -s -XPOST "$API/api/trigger" -d '{"note":"overload snapshot test"}' >> "$OUT/run.log"; echo >> "$OUT/run.log"
+    curl -s -XPOST "$API/api/trigger" -H "Content-Type: application/json" -d '{"note":"overload snapshot test"}' >> "$OUT/run.log"; echo >> "$OUT/run.log"
   fi
   wait_jobs
 done

@@ -72,7 +72,7 @@ type Result struct {
 	EngineVersion string      `json:"engine_version"`
 	GeneratedAt   time.Time   `json:"generated_at"`
 	DataOrigin    string      `json:"data_origin"`
-	Verdict       string      `json:"verdict"` // candidate_identified | unknown
+	Verdict       string      `json:"verdict"` // candidate_identified (top candidate supported) | unknown
 	Summary       string      `json:"summary"`
 	Candidates    []Candidate `json:"candidates"`
 	Facts         []Evidence  `json:"facts"`
@@ -439,20 +439,20 @@ func analyze(m bundle.Manifest, samples []sampler.Sample, a *aggs, st *snapshot.
 		}
 		return SignalSeries{Name: name, Unit: unit, Baseline: r2(median(bv)), Incident: r2(median(iv)), Peak: r2(maxf(iv))}
 	}
-	cpuPSI := series("psi_cpu_some", "%", func(s sampler.Sample) (float64, bool) { return s.CPUSome, true })
-	ioPSI := series("psi_io_some", "%", func(s sampler.Sample) (float64, bool) { return s.IOSome, true })
-	ioFull := series("psi_io_full", "%", func(s sampler.Sample) (float64, bool) { return s.IOFull, true })
-	memPSI := series("psi_mem_some", "%", func(s sampler.Sample) (float64, bool) { return s.MemSome, true })
-	util := series("cpu_util", "fraction", func(s sampler.Sample) (float64, bool) { return s.CPUUtil, true })
-	steal := series("cpu_steal", "fraction", func(s sampler.Sample) (float64, bool) { return s.CPUSteal, true })
-	runq := series("runnable_per_cpu", "tasks", func(s sampler.Sample) (float64, bool) { return s.RunnablePerCPU, true })
+	cpuPSI := series("psi_cpu_some", "%", func(s sampler.Sample) (float64, bool) { return s.CPUSome, s.Valid(sampler.SigPSICPU) == 1 })
+	ioPSI := series("psi_io_some", "%", func(s sampler.Sample) (float64, bool) { return s.IOSome, s.Valid(sampler.SigPSIIO) == 1 })
+	ioFull := series("psi_io_full", "%", func(s sampler.Sample) (float64, bool) { return s.IOFull, s.Valid(sampler.SigPSIIO) == 1 })
+	memPSI := series("psi_mem_some", "%", func(s sampler.Sample) (float64, bool) { return s.MemSome, s.Valid(sampler.SigPSIMem) == 1 })
+	util := series("cpu_util", "fraction", func(s sampler.Sample) (float64, bool) { return s.CPUUtil, s.Valid(sampler.SigCPUStat) == 1 })
+	steal := series("cpu_steal", "fraction", func(s sampler.Sample) (float64, bool) { return s.CPUSteal, s.Valid(sampler.SigCPUStat) == 1 })
+	runq := series("runnable_per_cpu", "tasks", func(s sampler.Sample) (float64, bool) { return s.RunnablePerCPU, s.Valid(sampler.SigCPUStat) == 1 })
 	schedP99 := series("sched_delay_p99_le", "us", func(s sampler.Sample) (float64, bool) { return s.Sched.P99Us, s.Sched.Count > 0 })
 	blkP99 := series("block_latency_p99_le", "us", func(s sampler.Sample) (float64, bool) { return s.Block.P99Us, s.Block.Count > 0 })
 	blkCnt := series("block_requests", "per_s", func(s sampler.Sample) (float64, bool) { return float64(s.Block.Count) / math.Max(s.IntervalSec, 0.001), true })
 	dq := series("disk_queue_depth", "requests", func(s sampler.Sample) (float64, bool) { return s.DiskQueue, s.DiskDevice != "" })
 	dutil := series("disk_util", "fraction", func(s sampler.Sample) (float64, bool) { return s.DiskUtil, s.DiskDevice != "" })
 	retx := series("tcp_retransmits", "per_s", func(s sampler.Sample) (float64, bool) { return float64(s.TCPRetxEvents) / math.Max(s.IntervalSec, 0.001), true })
-	retxRatio := series("tcp_retrans_ratio", "fraction", func(s sampler.Sample) (float64, bool) { return s.RetransRatio, s.TCPOutSegs > 0 })
+	retxRatio := series("tcp_retrans_ratio", "fraction", func(s sampler.Sample) (float64, bool) { return s.RetransRatio, s.TCPOutSegs > 0 && s.Valid(sampler.SigTCPSNMP) == 1 })
 	res.Details.Signals = []SignalSeries{cpuPSI, runq, ioPSI, ioFull, memPSI, util, steal, schedP99, blkP99, blkCnt, dq, dutil, retx, retxRatio}
 
 	f := func(text, ref string) Evidence { return Evidence{Kind: "fact", Text: text, Ref: ref} }
@@ -769,10 +769,16 @@ func analyze(m bundle.Manifest, samples []sampler.Sample, a *aggs, st *snapshot.
 	}
 
 	top := res.Candidates[0]
-	if top.Verdict == "not_supported" {
+	switch top.Verdict {
+	case "not_supported":
 		res.Verdict = "unknown"
 		res.Summary = "Unknown: no candidate is supported by the recorded evidence. The trigger fired, but neither the per-second signals nor the node state indicators in this bundle explain it."
-	} else {
+	case "weak":
+		// one signal moved, nothing independent agrees: not enough to name a
+		// cause. The candidate stays listed (verdict weak) as a hypothesis.
+		res.Verdict = "unknown"
+		res.Summary = fmt.Sprintf("Unknown: no candidate is supported by two independent observations. Hypothesis to check: %s (weak, score %.0f): one observation points to it and no independent one confirms it.", top.Title, top.Score)
+	default:
 		res.Verdict = "candidate_identified"
 		res.Summary = fmt.Sprintf("Most supported candidate: %s (%s, score %.0f). This is a ranked hypothesis based on correlated evidence, not a confirmed root cause.", top.Title, top.Verdict, top.Score)
 		if len(res.Candidates) > 1 && res.Candidates[1].Verdict != "not_supported" {
@@ -916,12 +922,17 @@ func commShares(base, inc []sampler.Sample, cv *event.Converter) []CommShare {
 	return out
 }
 
+// topShares averages the sampler's per-window top CPU processes, keyed on the
+// pid the sampler reports (it must be node-unique: the host pid). A pid seen
+// under several names (exec, or reuse within the window) is named after the
+// one that used the most CPU, with the others listed, instead of silently
+// taking the first name.
 func topShares(ss []sampler.Sample, cv *event.Converter) []ProcShare {
 	type agg struct {
-		comm  string
-		sum   float64
-		n     int
-		first uint64
+		byComm map[string]float64
+		sum    float64
+		n      int
+		first  uint64
 	}
 	m := map[int]*agg{}
 	windows := 0
@@ -933,18 +944,38 @@ func topShares(ss []sampler.Sample, cv *event.Converter) []ProcShare {
 		for _, p := range s.TopCPU {
 			a := m[p.PID]
 			if a == nil {
-				a = &agg{comm: p.Comm, first: s.TsMonoNs}
+				a = &agg{byComm: map[string]float64{}, first: s.TsMonoNs}
 				m[p.PID] = a
 			}
+			a.byComm[p.Comm] += p.Cores
 			a.sum += p.Cores
 			a.n++
 		}
 	}
 	var out []ProcShare
 	for pid, a := range m {
-		out = append(out, ProcShare{PID: pid, Comm: a.comm, MeanCores: r2(a.sum / float64(max(1, windows))), Windows: a.n, FirstSeen: cv.WallString(a.first)})
+		names := make([]string, 0, len(a.byComm))
+		for c := range a.byComm {
+			names = append(names, c)
+		}
+		sort.Slice(names, func(i, j int) bool {
+			if a.byComm[names[i]] != a.byComm[names[j]] {
+				return a.byComm[names[i]] > a.byComm[names[j]]
+			}
+			return names[i] < names[j]
+		})
+		comm := names[0]
+		if len(names) > 1 {
+			comm += " (pid also seen as " + strings.Join(names[1:], ", ") + ")"
+		}
+		out = append(out, ProcShare{PID: pid, Comm: comm, MeanCores: r2(a.sum / float64(max(1, windows))), Windows: a.n, FirstSeen: cv.WallString(a.first)})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].MeanCores > out[j].MeanCores })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].MeanCores != out[j].MeanCores {
+			return out[i].MeanCores > out[j].MeanCores
+		}
+		return out[i].PID < out[j].PID
+	})
 	if len(out) > 10 {
 		out = out[:10]
 	}

@@ -113,7 +113,7 @@ for run in $(seq 1 "${RUNS:-3}"); do
   while kill -0 $BP 2>/dev/null; do
     now=$(date +%s)
     if [ $fired = 0 ] && [ "$now" -ge "$trig_at" ]; then
-      curl -sf -XPOST "$API/api/trigger" -d '{"note":"audit"}' > "$TL.trigger.json"; fired=1
+      curl -sf -XPOST "$API/api/trigger" -H "Content-Type: application/json" -d '{"note":"audit"}' > "$TL.trigger.json"; fired=1
     fi
     st=$(curl -sf "$API/api/status" | python3 -c 'import json,sys; s=json.load(sys.stdin)["status"]; l=s.get("last_sample") or {}; print("%s,%s,%s" % (s["state"], l.get("disk_queue_depth",""), l.get("disk_util","")))')
     echo "$now,$(awk '{print $14+$15}' /proc/$AGENT/stat),$(awk '/^write_bytes/{print $2}' /proc/$AGENT/io),$(awk '/^VmRSS/{print $2}' /proc/$AGENT/status),$(disk_sectors),$st" >> "$TL.agent.csv"

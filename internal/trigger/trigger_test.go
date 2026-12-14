@@ -63,8 +63,11 @@ func TestMinCount(t *testing.T) {
 }
 
 func TestStartupGraceAndBaseline(t *testing.T) {
+	// MinBaseline covers one period of the host's noise (45..58): after the
+	// warm-up, values between the clear level and the threshold can hold the
+	// baseline but not raise it, so the warm-up must see the noise range
 	p := Policy{Rules: []Rule{{Name: "cpu_psi", Signal: "psi_cpu_some_pct", Threshold: 50, Consecutive: 3, ClearRatio: .7,
-		BaselineQuantile: .9, BaselineFactor: 1.2, BaselineWindow: 100, MinBaseline: 10, Enabled: true}}}
+		BaselineQuantile: .9, BaselineFactor: 1.2, BaselineWindow: 100, MinBaseline: 14, Enabled: true}}}
 	e := NewEngine(p)
 	// startup: high values but no baseline yet -> must not fire
 	for i := 0; i < 5; i++ {
@@ -78,7 +81,7 @@ func TestStartupGraceAndBaseline(t *testing.T) {
 		e.Evaluate(cpu(45 + float64(i%14)))
 	}
 	thr, base, n := e.Effective(0)
-	if n < 10 || base < 55 || thr < 66 {
+	if n < 14 || base < 55 || thr < 66 {
 		t.Fatalf("baseline not learned: thr=%v base=%v n=%v", thr, base, n)
 	}
 	// 65 would trip the absolute threshold (50) but is normal for this host
