@@ -69,9 +69,20 @@ func TestCloseWaitLeakNeedsAccumulation(t *testing.T) {
 	if v, _ := verdictOf(t, &snapshot.Summary{Changes: []snapshot.Indicator{cw}}, "socket_leak"); v != "weak" {
 		t.Fatalf("burst: %s", v)
 	}
+	// the gauge's own trend is context (+1), not an independent observation
 	cw.Trend = "rising"
-	if v, _ := verdictOf(t, &snapshot.Summary{Changes: []snapshot.Indicator{cw}}, "socket_leak"); v != "supported" {
-		t.Fatalf("rising: %s", v)
+	if v, sc := verdictOf(t, &snapshot.Summary{Changes: []snapshot.Indicator{cw}}, "socket_leak"); v != "weak" || sc != 3 {
+		t.Fatalf("rising: %s %v, want weak 3", v, sc)
+	}
+}
+
+// A weak top candidate (one observation) is a hypothesis, not a cause.
+func TestWeakTopCandidateLeavesTheIncidentUnknown(t *testing.T) {
+	cw := ind("socket", "close_wait", 300, 0, true, snapshot.Contrib{Name: "local port 18080", Value: 300})
+	cw.Trend = "rising"
+	r := analyze(manifest(60), samples(80, func(int, *sampler.Sample) {}), emptyAggs(), &snapshot.Summary{Changes: []snapshot.Indicator{cw}})
+	if r.Verdict != "unknown" || r.Candidates[0].ID != "socket_leak" || r.Candidates[0].Verdict != "weak" {
+		t.Fatalf("verdict %s, top %s/%s: want unknown with socket_leak listed as weak", r.Verdict, r.Candidates[0].ID, r.Candidates[0].Verdict)
 	}
 }
 

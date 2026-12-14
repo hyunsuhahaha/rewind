@@ -26,7 +26,8 @@ REWIND가 기록하는 증거가 **무엇을 의미하고 무엇을 의미하지
 
 ## 인과
 - 분석 결과는 **상관관계에 근거한 가설의 순위**이고, 원인 확정이 아니다. "top CPU consumer"가 지연의 원인이라는 증거는 없다.
-- 지지하는 측정 증거가 없으면 `Unknown`이다.
+- 지지하는 측정 증거가 없으면 `Unknown`이다. 1위 후보가 `weak`(독립 관측 하나뿐, 점수 2–3)여도 incident 판정은 `unknown`이다. 그 후보는 순위 목록과 요약에 "확인할 가설"로만 남는다.
+- 상태 지표 점수에서 한 게이지 자신의 추세(`rising`)나 한 대상에 쏠린 정도는 독립 관측(+2)이 아니라 맥락(+1, 후보당 한 번)이다. 그래서 CLOSE_WAIT·TIME_WAIT·fd·파일시스템 사용률·D 상태 스레드 하나만 오른 경우는 계속 오르더라도 `weak`에 머문다.
 
 ## 자원·운영
 - 에이전트가 종료되거나 노드가 죽으면 메모리 안의 이력(아직 번들이 안 된 것)은 사라진다.
@@ -37,15 +38,17 @@ REWIND가 기록하는 증거가 **무엇을 의미하고 무엇을 의미하지
 - task local storage backend는 커널 6.2 이상에서만 쓴다. 그보다 낮은 커널에서는 lru backend로 돌아가고 비용이 더 크다.
 - 번들에는 에이전트 자신(status 폴링 등)의 이벤트가 2–10% 섞인다.
 - **governor는 노드 전체 예산 하나를 쓴다.** 이벤트율이 예산을 넘으면 sched·block 샘플링과 재전송부터 줄인다. 소켓 재구성에 쓰는 TCP 상태 전이는 레벨 4까지 건드리지 않고(`TCPProtectLevels`), 그 위에서만 1/4^(L−4)로 줄인다. 레벨 5 이상에서 만든 번들의 소켓 재구성은 전이 누락이 있을 수 있다(`capture-stats`의 governor 레벨로 확인). 소스별 예산 분리는 하지 않았다.
-- **트리거 기준선 상승 제한.** 임계값의 clear 비율 아래 값은 그대로 학습한다. 그 위(임계값 바로 아래 구간)의 값은 현재 기준선보다 최대 2%까지만 높게 학습한다. 서서히 시작하는 장애가 기준선을 끌어올려 영영 발동하지 않는 문제를 막기 위함이다. 대신 실제 부하가 빠르게 늘면 기준선이 따라가는 데 시간이 걸린다(분당 약 4%).
+- **트리거 기준선 상승 제한.** 임계값의 clear 비율 아래 값은 그대로 학습한다. 그 위(임계값 바로 아래 구간)의 값은 현재 기준선 값을 넘지 않게 잘라서 학습한다. 기준선을 유지할 수는 있어도 올릴 수는 없다. 서서히 시작하는 장애가 기준선을 끌어올려 영영 발동하지 않는 문제를 막기 위함이다. 대신 워밍업 이후 실제 부하가 그 구간을 지나 임계값을 넘도록 꾸준히 늘면 장애 1건으로 기록된다(design.md §2.7). 재arm은 유효한 윈도가 연속으로 clear 아래일 때만 되며, 표본이 부족하거나 읽기에 실패한 윈도는 세지 않는다.
 - **focus 필터.** cgroup id는 그 cgroup과 모든 하위 cgroup에 맞는다(최대 16단계). 파드 cgroup id를 지정하면 파드의 컨테이너가 모두 포함된다. block 이벤트는 요청을 넣은 태스크 기준이다. writeback처럼 kworker가 내는 I/O는 원래 프로세스의 focus에 걸리지 않는다.
 - **준비(readiness)의 의미.** 제어 루프가 10 s 안에 돌았고, 키프레임이 켜져 있으면 마지막 주기 수집이 성공했고 오래되지 않았다(키프레임 주기 × 5, 최소 15 s)는 뜻이다. 트리거 때만 읽는 컴포넌트(slab, interrupts, limits)의 실패는 다음 장애 전까지 다시 확인할 수 없으므로 degraded로만 표시하고 준비 상태는 막지 않는다.
+- **키프레임 저장소 메모리**: `MaxBytes`는 링(첫 키프레임 전체 + 이후 행 단위 델타)과 델타 기준으로 쓰는 최신 키프레임 한 벌을 합해 제한한다. 번들을 쓸 때 `Store.Window`는 구간 안의 키프레임을 모두 전체 테이블로 풀어 한꺼번에 넘긴다(최신 키프레임은 저장소와 공유). 그래서 번들 작성 중에는 "구간 키프레임 수 × 전체 테이블 크기"만큼 일시적으로 더 쓰고, 이 양은 `MaxBytes`에 들어가지 않는다. 예: 키프레임 61개, 테이블 1.5 MB면 최대 약 90 MB다. 번들 작성이 끝나면 해제된다.
 - Agent RSS에는 BPF map 메모리(ringbuf 8 MiB 등, `rewind_bpf_map_memlock_bytes`)가 포함되지 않는다. 전체 관측 비용은 둘을 합쳐서 봐야 한다.
 
 ## 검증 환경
 - WSL2(커널 6.6, Hyper-V 경량 VM)에서 검증했다. 가상 디스크라서 block latency 절대값은 물리 장비와 다르다. 다른 WSL 배포판과 커널을 공유하므로 배경 부하가 결과에 섞여 있다(design.md §4).
 - 단일 노드 k3s(VirtualBox Ubuntu 24.04, 커널 7.0)에 Helm으로 배포해 장애 4종을 주입했다(docs/sre-validation.md). 이 VM에서 상시 수집 시 HTTP 처리량이 약 −58%였다.
 - 다중 노드 클러스터, 물리 서버, 다른 커널 버전(5.x)에서는 아직 검증하지 않았다.
+- **상태 키프레임 iterator는 커널 6.2 이상에서만 로드된다.** `snapiter.bpf.c`가 `task->__state`(5.14+)와 6.2+ 레이아웃의 `mm->rss_stat[i].count`를 읽기 때문이다(`iter/tcp`만 보면 5.9+). 그보다 낮은 커널에서는 iterator 로드가 실패하고 procfs(프로세스) + sock_diag(소켓)로 돈다. 이 경로에는 호스트 PID, R/D 스레드 수, fd 사용량, 커널 소켓 주소가 없어서 `process.max_fd_pct`·`process.d_state_threads`는 0으로 나와 판정에 쓸 수 없고, 소켓 재구성은 4-tuple 결합만 쓴다.
 
 ## 실험으로 확인한 신호 한계
 
@@ -62,6 +65,9 @@ REWIND가 기록하는 증거가 **무엇을 의미하고 무엇을 의미하지
 - **누적 카운터의 역행**: `/proc/stat`의 iowait는 줄어들 수 있다(proc(5)). 모든 누적 카운터 델타는 역행하면 0으로 본다. CPU 바쁨 비율은 idle+iowait 합계로 계산한다. softnet은 CPU 수가 바뀐 구간을 건너뛴다. cgroup throttled 비율은 키프레임 사이에 CFS period가 5개 이상일 때만 계산한다(유휴 파드의 1/1 = 100% 잡음 방지).
 - **프로세스 RSS 증가**: 기준 구간에서 처음 보인 시점의 RSS부터 잰다. 트리거 시점에만 보인 프로세스(직전 롤아웃 등)는 증가량에서 뺀다.
 - **카운터형 지표의 오탐**: `listen_overflows`처럼 "1건이라도 있으면" 표시하는 지표는 평상시의 드문 drop에도 뜬다(무장애 대조군 3회 중 1회). 값과 기준선이 함께 표시된다.
+- **카운터형 지표의 비교 단위**: incident 화면(`Compare`)의 `memory.oom_kill`, `cgroup.oom_kill`, `cgroup.memory_max_events`, `netstat.listen_overflows`, `netstat.softnet_dropped`, `netstat.udp_rcvbuf_errors`는 장애 구간 전체(마지막 기준 키프레임 → 트리거 키프레임)의 합이다. 기준선은 키프레임 쌍당 중앙값을 그 구간 길이(쌍 간격 중앙값 기준)로 늘린 값이다. 평상시 쌍당 2건이 있는 노드에서 10쌍 구간이면 기준선은 20건이다. 상태 규칙(`Detector`, 예: `state_listen_overflow`)은 이와 달리 키프레임 한 쌍의 값("drops/keyframe")을 기준선 없이 본다. `cgroup.memory_high_events`는 키프레임 쌍 길이로 나눈 초당 값이다.
+- **listen 큐 가득 참**: 커널은 `ack_backlog > max_ack_backlog`일 때 버린다. 그래서 `socket.listen_queue_full`은 recv-q가 backlog를 **넘은** 리스너만 센다(같으면 아직 하나 더 받는다). `/proc/net/tcp`는 리스너의 backlog를 주지 않아(tx_queue 0) 판정하지 못하고, sock_diag 경로의 `listen(fd, 0)` 리스너도 판정하지 못한다.
 - **시나리오 범위**: fd 고갈, conntrack 고갈, 하드웨어 I/O 오류, NUMA 불균형은 아직 시나리오로 검증하지 않았다. interrupts·limits를 트리거 시점에만 수집하는 결정은 이 범위 안에서 내린 것이다.
 - **원인 분석과 상태 지표**: 조사 엔진은 상태 키프레임 지표를 증거로 쓴다(`internal/analysis/state.go`: cgroup 스로틀링, OOM, 메모리 압박, 소켓 누수 등). cgroup 간 교차검증은 같은 cgroup 또는 그 하위만 인정한다. 루트·slice 같은 조상의 PSI는 모든 자식을 포함하므로 증거가 되지 않는다(2026-12 리뷰 H1에서 수정).
-- **K8s 기본 권한에서 파드 소켓**: Helm 기본값에는 SYS_ADMIN이 없어 파드 netns에 setns할 수 없다. 파드 소켓은 `/proc/<pid>/net/tcp`로 읽고, 커널 소켓 ID·LISTEN backlog·소켓별 누적 재전송이 없다. 그래서 파드 소켓은 tcp_state 이벤트로 재구성하지 않고(`keyframe_untracked`), `socket.listen_queue_full`과 `socket.retransmitting_sockets`는 파드에 대해 하한값이다(지표 detail에 표시). netns별 `ListenOverflows`·`RetransSegs` 카운터는 동작한다. `podNetnsIterator: true`가 이를 해소하지만 SYS_ADMIN·SYS_PTRACE와 AppArmor unconfined가 필요하다.
+- **K8s 기본 권한에서 파드 소켓**: Helm 기본값에는 SYS_ADMIN이 없어 파드 netns에 setns할 수 없다. 파드 소켓은 `/proc/<pid>/net/tcp`로 읽고, 커널 소켓 ID·LISTEN backlog·소켓별 누적 재전송이 없다. 이런 행(sock_diag 대체 경로 전체도 같음)은 netns + 4-tuple + 소켓 inode로 식별한다(SO_REUSEPORT 리스너는 inode로 구분). tcp_state 이벤트는 netns를 담지 않으므로, 커널 주소를 모르는 이벤트가 이런 행과 4-tuple이 같으면 그 행의 상태를 바꾸거나 지운다(`event_by_tuple`). 같은 4-tuple이 여러 netns에 있고 이전 상태로도 가릴 수 없으면 그 이벤트는 적용하지 않는다(`events_ambiguous`). 키프레임 뒤에 새로 생긴 파드 소켓은 netns를 알 수 없어 에이전트 netns 행(NetNS 0)으로 더해진다. 어떤 이벤트도 닿지 않은 행은 `keyframe_untracked`로 남는다. `socket.listen_queue_full`과 `socket.retransmitting_sockets`는 파드에 대해 하한값이다(지표 detail에 표시).
+- **setns 실패의 범위**: setns(2) 자체가 EPERM을 돌려줄 때(SYS_ADMIN 없음)만 이후 모든 netns를 `/proc/<pid>/net/tcp`로 읽는다. 한 프로세스의 `/proc/<pid>/ns/net`을 열지 못한 경우(ptrace 권한 없음 EACCES, 프로세스 종료)는 그 netns 하나만 procfs로 읽는다. netns별 `ListenOverflows`·`RetransSegs` 카운터는 동작한다. `podNetnsIterator: true`가 이를 해소하지만 SYS_ADMIN·SYS_PTRACE와 AppArmor unconfined가 필요하다.

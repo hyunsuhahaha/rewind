@@ -65,6 +65,27 @@ var ErrLowDisk = errors.New("insufficient free disk space; evidence persistence 
 
 const estBytesPerEvent = 64 // conservative compressed size estimate used for pre-trimming
 
+// analysisReserve: room kept under the per-incident cap for analysis.json and
+// the manifest, which are written after the events.
+const analysisReserve = 4 << 20
+
+// eventBudget: compressed bytes for pre+post events under the per-incident
+// cap after the analysis reserve and the side files (metrics, capture stats,
+// keyframes, state summary), which are written first and measured. Events
+// always keep a quarter of what the reserve leaves: a bundle without its
+// events is not worth its keyframes, so side files that exhaust the cap make
+// the bundle exceed it (floored=true; the overshoot is recorded).
+func eventBudget(capBytes, sideBytes int64) (budget int64, floored bool) {
+	avail := capBytes - analysisReserve
+	if avail <= 0 {
+		avail = capBytes / 2 // caps below the reserve (tests)
+	}
+	if avail-sideBytes < avail/4 {
+		return avail / 4, true
+	}
+	return avail - sideBytes, false
+}
+
 // Write persists one incident. It is called off the collection path.
 func Write(lim Limits, in Input, analyze AnalyzeFunc) (dir string, m Manifest, err error) {
 	if err = os.MkdirAll(lim.Dir, 0o750); err != nil {
@@ -100,10 +121,6 @@ func Write(lim Limits, in Input, analyze AnalyzeFunc) (dir string, m Manifest, e
 		return final + ".incomplete", m, e
 	}
 
-	evBudget := lim.MaxIncidentBytes - (4 << 20) // leave room for metrics/analysis
-	maxPre := int(evBudget / 2 / estBytesPerEvent)
-	maxPost := int(evBudget / 2 / estBytesPerEvent)
-
 	// Partition by kernel timestamp, not by which buffer an event landed in:
 	// events stamped just before the freeze can still be in flight in the BPF
 	// ring buffer and be read into post chunks (and vice versa).
@@ -111,6 +128,47 @@ func Write(lim Limits, in Input, analyze AnalyzeFunc) (dir string, m Manifest, e
 	if moved > 0 {
 		m.Loss.Notes = append(m.Loss.Notes, fmt.Sprintf("%d events read across the freeze boundary were reassigned to pre/post by kernel timestamp (ring buffer delivery delay)", moved))
 	}
+
+	// Per-incident cap: the non-event files are written first and measured;
+	// the events get what remains after a reserve for analysis.json and the
+	// manifest (written last, their size is known only then).
+	if err := writeJSON(filepath.Join(tmp, "metrics.json"), Metrics{
+		Note:    "per-second samples from in-kernel histograms/counters and procfs; include events filtered out of the event stream",
+		Samples: in.Samples}); err != nil {
+		return fail(err)
+	}
+	if err := writeJSON(filepath.Join(tmp, "capture-stats.json"), in.CaptureStats); err != nil {
+		return fail(err)
+	}
+	var side []FileEntry // after the event files, in this order
+	names := []string{"metrics.json", "capture-stats.json"}
+	if len(in.Keyframes) > 0 {
+		if err := writeKeyframes(filepath.Join(tmp, "state-keyframes.jsonl.gz"), in.Keyframes, in.KeyframeDelta); err != nil {
+			return fail(fmt.Errorf("write keyframes: %w", err))
+		}
+		evs := sockEvents(preRecs, postRecs)
+		so, lost := in.Loss.KernelSampledOut["tcp_state"], in.Loss.KernelLost["tcp_state"]
+		sum := snapshot.Summarize(in.Keyframes, evs, in.Trigger.TsMonoNs, so, lost)
+		if err := writeJSON(filepath.Join(tmp, "state-summary.json"), sum); err != nil {
+			return fail(err)
+		}
+		names = append([]string{"state-keyframes.jsonl.gz"}, append(names, "state-summary.json")...)
+	}
+	var sideBytes int64
+	for _, n := range names {
+		fe, err := fileEntry(filepath.Join(tmp, n))
+		if err != nil {
+			return fail(err)
+		}
+		side = append(side, fe)
+		sideBytes += fe.Bytes
+	}
+	evBudget, floored := eventBudget(lim.MaxIncidentBytes, sideBytes)
+	if floored {
+		m.Loss.Notes = append(m.Loss.Notes, fmt.Sprintf("state/metrics files (%d bytes) leave less than the floor share for events under the per-incident cap (%d bytes); events keep %d bytes and the bundle may exceed the cap", sideBytes, lim.MaxIncidentBytes, evBudget))
+	}
+	maxPre := int(evBudget / 2 / estBytesPerEvent)
+	maxPost := int(evBudget / 2 / estBytesPerEvent)
 	preFE, preWin, truncPre, err := writeEvents(filepath.Join(tmp, "pre-events.jsonl.gz"), preRecs, cv, maxPre, evBudget/2)
 	if err != nil {
 		return fail(fmt.Errorf("write pre-events: %w", err))
@@ -143,40 +201,7 @@ func Write(lim Limits, in Input, analyze AnalyzeFunc) (dir string, m Manifest, e
 		m.Observation.SamplesToMonoNs = in.Samples[len(in.Samples)-1].TsMonoNs
 	}
 
-	if err := writeJSON(filepath.Join(tmp, "metrics.json"), Metrics{
-		Note:    "per-second samples from in-kernel histograms/counters and procfs; include events filtered out of the event stream",
-		Samples: in.Samples}); err != nil {
-		return fail(err)
-	}
-	if err := writeJSON(filepath.Join(tmp, "capture-stats.json"), in.CaptureStats); err != nil {
-		return fail(err)
-	}
-	m.Files = []FileEntry{preFE, postFE}
-	names := []string{"metrics.json", "capture-stats.json"}
-	if len(in.Keyframes) > 0 {
-		if err := writeKeyframes(filepath.Join(tmp, "state-keyframes.jsonl.gz"), in.Keyframes, in.KeyframeDelta); err != nil {
-			return fail(fmt.Errorf("write keyframes: %w", err))
-		}
-		evs := sockEvents(preRecs, postRecs)
-		so, lost := in.Loss.KernelSampledOut["tcp_state"], in.Loss.KernelLost["tcp_state"]
-		sum := snapshot.Summarize(in.Keyframes, evs, in.Trigger.TsMonoNs, so, lost)
-		if err := writeJSON(filepath.Join(tmp, "state-summary.json"), sum); err != nil {
-			return fail(err)
-		}
-		fe, err := fileEntry(filepath.Join(tmp, "state-keyframes.jsonl.gz"))
-		if err != nil {
-			return fail(err)
-		}
-		m.Files = append(m.Files, fe)
-		names = append(names, "state-summary.json")
-	}
-	for _, n := range names {
-		fe, err := fileEntry(filepath.Join(tmp, n))
-		if err != nil {
-			return fail(err)
-		}
-		m.Files = append(m.Files, fe)
-	}
+	m.Files = append([]FileEntry{preFE, postFE}, side...)
 	// manifest must exist (incomplete) before analysis reads the dir
 	if err := writeJSON(filepath.Join(tmp, "manifest.json"), m); err != nil {
 		return fail(err)
@@ -190,6 +215,14 @@ func Write(lim Limits, in Input, analyze AnalyzeFunc) (dir string, m Manifest, e
 		} else if fe, err := fileEntry(filepath.Join(tmp, "analysis.json")); err == nil {
 			m.Files = append(m.Files, fe)
 		}
+	}
+	var total int64
+	for _, f := range m.Files {
+		total += f.Bytes
+	}
+	if lim.MaxIncidentBytes > 0 && total > lim.MaxIncidentBytes {
+		m.Loss.SizeCapOvershootBytes = total - lim.MaxIncidentBytes
+		m.Loss.Notes = append(m.Loss.Notes, fmt.Sprintf("bundle files total %d bytes, %d over the per-incident cap (%d bytes; manifest not counted)", total, total-lim.MaxIncidentBytes, lim.MaxIncidentBytes))
 	}
 	m.Status = StatusComplete
 	if err := writeJSON(filepath.Join(tmp, "manifest.json"), m); err != nil {

@@ -45,11 +45,11 @@ func ParseAgent(s string) (Agent, error) {
 	u, tf, _ := strings.Cut(rest, ",")
 	a := Agent{Name: name, URL: strings.TrimRight(u, "/")}
 	if tf != "" {
-		b, err := os.ReadFile(tf)
+		t, err := api.ReadTokenFile(tf) // same mode/length checks as the agent's own token files
 		if err != nil {
-			return a, err
+			return a, fmt.Errorf("agent %q: %w", name, err)
 		}
-		a.Token = strings.TrimSpace(string(b))
+		a.Token = t
 	}
 	return a, nil
 }
@@ -57,14 +57,26 @@ func ParseAgent(s string) (Agent, error) {
 type Console struct {
 	Agents []Agent
 	Token  string // required for the console's own mutations (else loopback only)
-	Dir    string // console audit log
-	Log    *slog.Logger
-	client *http.Client
-	mu     sync.Mutex
+	// ReadToken, if set, is required (Bearer, or Token) from non-loopback
+	// clients for every console request: the fleet view relays every agent's
+	// status and controls.
+	ReadToken string
+	Dir       string // console audit log
+	Log       *slog.Logger
+	client    *http.Client
+	mu        sync.Mutex
 }
 
+// Per-call timeouts. A PATCH waits longer than the agent's own 10 s wait for
+// its run loop, so the console sees the agent's answer instead of timing out
+// first and halting a rollout that was in fact applied.
+const (
+	readTimeout  = 5 * time.Second
+	patchTimeout = 15 * time.Second
+)
+
 func (c *Console) Handler(ui http.Handler) http.Handler {
-	c.client = &http.Client{Timeout: 5 * time.Second}
+	c.client = &http.Client{}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/fleet", c.fleet)
 	mux.HandleFunc("GET /api/fleet/{agent}/history", c.history)
@@ -73,7 +85,7 @@ func (c *Console) Handler(ui http.Handler) http.Handler {
 	if ui != nil {
 		mux.Handle("GET /", ui)
 	}
-	return mux
+	return api.ReadGuard(mux, c.ReadToken, c.Token)
 }
 
 func (c *Console) agent(name string) (Agent, bool) {
@@ -91,6 +103,12 @@ func (c *Console) call(ctx context.Context, a Agent, method, path string, body a
 		b, _ := json.Marshal(body)
 		rd = bytes.NewReader(b)
 	}
+	timeout := readTimeout
+	if method == http.MethodPatch {
+		timeout = patchTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, a.URL+path, rd)
 	if err != nil {
 		return 0, err
@@ -245,7 +263,17 @@ func (c *Console) rollout(w http.ResponseWriter, r *http.Request) {
 		}
 		p["base_version"], p["actor"], p["reason"] = cur.Controls.Version, req.Actor+" via console", req.Reason
 		var res json.RawMessage
-		if _, err := c.call(r.Context(), a, "PATCH", "/api/control", p, &res); err != nil {
+		if code, err := c.call(r.Context(), a, "PATCH", "/api/control", p, &res); err != nil {
+			// a timeout (ours, or the agent's 504) leaves the outcome open: the
+			// agent may still apply it. Tell applied from not applied by reading
+			// its audit history back.
+			if errors.Is(err, context.DeadlineExceeded) || code == http.StatusGatewayTimeout || code == http.StatusServiceUnavailable {
+				if applied, ok := c.applied(r.Context(), a, cur.Controls.Version, p["actor"].(string), req.Reason); ok {
+					steps = append(steps, StepResult{Agent: name, OK: true, Result: applied})
+					continue
+				}
+				err = fmt.Errorf("%w (not applied as of a re-read of the agent's version)", err)
+			}
 			steps = append(steps, StepResult{Agent: name, Error: err.Error(), Result: res})
 			failed = true
 			continue
@@ -258,6 +286,46 @@ func (c *Console) rollout(w http.ResponseWriter, r *http.Request) {
 		code = 207
 	}
 	writeJSON(w, code, map[string]any{"steps": steps, "complete": !failed})
+}
+
+// applied reports whether the agent runs the change this console made on
+// top of version base with this actor and reason (after a timed-out PATCH):
+// its history holds that change as base+1, no agent rollback follows it, and
+// the running version has moved past base.
+func (c *Console) applied(ctx context.Context, a Agent, base uint64, actor, reason string) (json.RawMessage, bool) {
+	var raw []json.RawMessage
+	if _, err := c.call(ctx, a, "GET", "/api/control/history?n=50", nil, &raw); err != nil {
+		return nil, false
+	}
+	var ours json.RawMessage
+	for _, e := range raw {
+		var h struct {
+			Version uint64 `json:"version"`
+			Actor   string `json:"actor"`
+			Reason  string `json:"reason"`
+		}
+		if json.Unmarshal(e, &h) != nil {
+			continue
+		}
+		switch {
+		case h.Version == base+1 && h.Actor == actor && h.Reason == reason:
+			ours = e
+		case h.Version == base+2 && h.Actor == "agent" && strings.HasPrefix(h.Reason, "rollback:"):
+			return nil, false
+		}
+	}
+	if ours == nil {
+		return nil, false
+	}
+	var cur struct {
+		Controls struct {
+			Version uint64 `json:"version"`
+		} `json:"controls"`
+	}
+	if _, err := c.call(ctx, a, "GET", "/api/control", nil, &cur); err != nil || cur.Controls.Version <= base {
+		return nil, false
+	}
+	return ours, true
 }
 
 type auditEntry struct {

@@ -5,10 +5,14 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"rewind/internal/capture"
@@ -28,7 +32,10 @@ type Controller interface {
 //     mutate, so the default 127.0.0.1 listener stays the trust boundary.
 //   - Browsers attach no Authorization header cross-site, and a cross-origin
 //     page cannot send application/json without a CORS preflight that we never
-//     answer; an Origin header naming another host is rejected outright.
+//     answer; an Origin header naming another host is rejected outright, and a
+//     body of any other Content-Type is refused (415).
+//   - A request carrying proxy headers is not loopback even from 127.0.0.1:
+//     behind a local TLS/auth proxy every remote client arrives from loopback.
 func (s *Server) mutationAllowed(w http.ResponseWriter, r *http.Request) bool {
 	return MutationAllowed(w, r, s.Token)
 }
@@ -49,14 +56,67 @@ func MutationAllowed(w http.ResponseWriter, r *http.Request, token string) bool 
 			errJSON(w, http.StatusUnauthorized, "missing or wrong bearer token")
 			return false
 		}
-		return true
+		return jsonBody(w, r)
 	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if ip := net.ParseIP(host); err != nil || ip == nil || !ip.IsLoopback() {
+	if !IsLoopbackClient(r) {
 		errJSON(w, http.StatusForbidden, "no control token configured: changes are accepted from loopback only")
 		return false
 	}
+	return jsonBody(w, r)
+}
+
+// jsonBody: a mutation body must be application/json (a cross-site form or
+// text/plain POST needs no preflight). A request with no body and no
+// Content-Type (trigger, reanalyze) passes.
+func jsonBody(w http.ResponseWriter, r *http.Request) bool {
+	ct := r.Header.Get("Content-Type")
+	if ct == "" && r.ContentLength == 0 {
+		return true
+	}
+	if mt, _, err := mime.ParseMediaType(ct); err != nil || mt != "application/json" {
+		errJSON(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
+		return false
+	}
 	return true
+}
+
+// IsLoopbackClient: the TCP peer is loopback and the request was not relayed
+// by a proxy. A local TLS terminator or auth proxy sidecar connects from
+// 127.0.0.1 on behalf of remote clients and announces itself with these
+// headers; such requests get no loopback trust.
+func IsLoopbackClient(r *http.Request) bool {
+	for _, h := range []string{"X-Forwarded-For", "Forwarded", "X-Real-Ip", "X-Forwarded-Host", "X-Forwarded-Proto"} {
+		if _, ok := r.Header[h]; ok {
+			return false
+		}
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	ip := net.ParseIP(host)
+	return err == nil && ip != nil && ip.IsLoopback()
+}
+
+// ReadTokenFile reads a bearer token file (agent, serve, console): refused
+// if group/others can read it or the token is shorter than 16 characters.
+func ReadTokenFile(path string) (string, error) {
+	if path == "" {
+		return "", nil
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	if st.Mode().Perm()&0o077 != 0 {
+		return "", fmt.Errorf("%s is readable by group/others (mode %v): chmod 600 it", path, st.Mode().Perm())
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	t := strings.TrimSpace(string(b))
+	if len(t) < 16 {
+		return "", fmt.Errorf("token in %s is shorter than 16 characters", path)
+	}
+	return t, nil
 }
 
 func (s *Server) controller(w http.ResponseWriter) Controller {
@@ -72,7 +132,7 @@ type controlView struct {
 	Controls capture.Controls `json:"controls"`
 	Warnings []string         `json:"warnings"`
 	// Mutable tells the UI whether this client may change controls.
-	Mutable bool `json:"mutable"`
+	Mutable bool   `json:"mutable"`
 	Auth    string `json:"auth"` // token | loopback
 }
 
@@ -89,9 +149,7 @@ func (s *Server) getControls(w http.ResponseWriter, r *http.Request) {
 	if s.Token != "" {
 		v.Auth = "token"
 	} else {
-		host, _, _ := net.SplitHostPort(r.RemoteAddr)
-		ip := net.ParseIP(host)
-		v.Mutable = ip != nil && ip.IsLoopback()
+		v.Mutable = IsLoopbackClient(r)
 	}
 	writeJSON(w, 200, v)
 }
@@ -114,6 +172,10 @@ func (s *Server) patchControls(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, capture.ErrConflict):
 		writeJSON(w, http.StatusConflict, map[string]any{"error": err.Error(), "controls": resp.Controls})
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		// not a validation failure: the run loop did not answer in time and may
+		// still apply the change; clients re-read the version to find out
+		writeJSON(w, http.StatusGatewayTimeout, map[string]any{"error": "control change not confirmed in time (it may still be applied): re-read /api/control", "controls": resp.Controls})
 	case err != nil:
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": err.Error(), "controls": resp.Controls})
 	default:

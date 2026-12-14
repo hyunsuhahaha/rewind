@@ -169,8 +169,19 @@ func serve(args []string, log *slog.Logger) int {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	dir := fs.String("bundle-dir", "/var/lib/rewind/bundles", "incident bundle directory")
 	listen := fs.String("listen", "127.0.0.1:9091", "listen address")
+	readTokenFile := fs.String("read-token-file", "", "file holding the bearer token required from non-loopback clients (bundles hold process lists, command names and socket tables)")
+	insecure := fs.Bool("insecure-no-read-token", false, "allow listening beyond loopback without --read-token-file")
+	allowHosts := fs.String("allow-host", "", "comma-separated host names accepted in the Host header besides IP literals and localhost (DNS-rebinding guard)")
 	_ = fs.Parse(args)
-	srv := (&api.Server{Root: *dir, Log: log}).Serve(*listen)
+	readTok, err := readToken(*readTokenFile)
+	if err != nil {
+		log.Error("read token", "err", err)
+		return 1
+	}
+	if !openReadsOK(log, *listen, readTok, *insecure) {
+		return 2
+	}
+	srv := (&api.Server{Root: *dir, Log: log, ReadToken: readTok, AllowedHosts: splitList(*allowHosts)}).Serve(*listen)
 	log.Info("serving bundles", "listen", *listen, "dir", *dir)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -265,26 +276,20 @@ func splitList(s string) []string {
 	return out
 }
 
-func readToken(path string) (string, error) {
-	if path == "" {
-		return "", nil
+func readToken(path string) (string, error) { return api.ReadTokenFile(path) }
+
+// openReadsOK refuses (serve, console) a listener beyond loopback without a
+// read token unless the operator explicitly accepts unauthenticated reads.
+func openReadsOK(log *slog.Logger, listen, readTok string, insecure bool) bool {
+	if readTok != "" || isLoopbackListen(listen) {
+		return true
 	}
-	st, err := os.Stat(path)
-	if err != nil {
-		return "", err
+	if insecure {
+		log.Warn("listening beyond loopback without --read-token-file: any client that reaches this address can read everything served", "listen", listen)
+		return true
 	}
-	if st.Mode().Perm()&0o077 != 0 {
-		return "", fmt.Errorf("%s is readable by group/others (mode %v): chmod 600 it", path, st.Mode().Perm())
-	}
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return "", err
-	}
-	t := strings.TrimSpace(string(b))
-	if len(t) < 16 {
-		return "", fmt.Errorf("token in %s is shorter than 16 characters", path)
-	}
-	return t, nil
+	log.Error("refusing to listen beyond loopback without --read-token-file (or pass --insecure-no-read-token)", "listen", listen)
+	return false
 }
 
 func isLoopbackListen(addr string) bool {
@@ -311,6 +316,8 @@ func consoleCmd(args []string, log *slog.Logger) int {
 	fs.Var(&agents, "agent", "managed agent as name=http://host:port[,token-file] (repeatable)")
 	listen := fs.String("listen", "127.0.0.1:9092", "console listen address")
 	tokenFile := fs.String("token-file", "", "bearer token required for console changes (else loopback only)")
+	readTokenFile := fs.String("read-token-file", "", "bearer token required from non-loopback clients to read the console (the --token-file token also reads)")
+	insecure := fs.Bool("insecure-no-read-token", false, "allow listening beyond loopback without --read-token-file")
 	consoleHosts := fs.String("allow-host", "", "comma-separated host names accepted in the Host header besides IP literals and localhost")
 	dir := fs.String("audit-dir", "/var/lib/rewind/console", "console audit log directory")
 	_ = fs.Parse(args)
@@ -333,6 +340,13 @@ func consoleCmd(args []string, log *slog.Logger) int {
 		return 1
 	}
 	c.Token = token
+	if c.ReadToken, err = readToken(*readTokenFile); err != nil {
+		log.Error("read token", "err", err)
+		return 1
+	}
+	if !openReadsOK(log, *listen, c.ReadToken, *insecure) {
+		return 2
+	}
 	srv := &http.Server{Addr: *listen, Handler: api.SecHeaders(api.HostGuard(c.Handler(api.UI()), splitList(*consoleHosts))), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {

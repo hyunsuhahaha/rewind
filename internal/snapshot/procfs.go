@@ -19,6 +19,8 @@ type Procfs struct {
 	buf      []byte
 	pageSize uint64
 	tickNs   uint64
+	// bootOff: CLOCK_BOOTTIME - CLOCK_MONOTONIC (time spent suspended), see startNs
+	bootOff uint64
 }
 
 func NewProcfs() *Procfs {
@@ -68,6 +70,7 @@ func (p *Procfs) Processes() ([]Process, Cost, error) {
 		return nil, c, err
 	}
 	sys := 3 + len(names)/64 // open, getdents batches, close
+	p.bootOff = nextBootOffset(p.bootOff, bootOffset(), p.tickNs)
 	out := make([]Process, 0, len(names))
 	for _, n := range names {
 		if n[0] < '0' || n[0] > '9' {
@@ -91,7 +94,7 @@ func (p *Procfs) Processes() ([]Process, Cost, error) {
 		out = append(out, Process{
 			PID: uint32(pid), Comm: string(b[l+1 : r]), State: string(f[0]),
 			PPID: uint32(atou(f[1])), CPUNs: (atou(f[11]) + atou(f[12])) * p.tickNs,
-			Threads: uint32(atou(f[17])), StartNs: atou(f[19]) * p.tickNs,
+			Threads: uint32(atou(f[17])), StartNs: p.startNs(atou(f[19])),
 			RSSBytes: atou(f[21]) * p.pageSize,
 		})
 	}
@@ -99,6 +102,43 @@ func (p *Procfs) Processes() ([]Process, Cost, error) {
 	c.Wall = time.Since(t0)
 	c.Records, c.Syscalls = len(out), sys
 	return out, c, nil
+}
+
+// startNs converts /proc/<pid>/stat starttime (clock ticks since boot on
+// CLOCK_BOOTTIME, which counts suspend) to CLOCK_MONOTONIC ns, the clock of
+// task->start_time that the iterator and kernel events report. Granularity
+// is one tick (10 ms); a suspend after the process started makes the result
+// late by that suspend's length (the kernel keeps no per-task offset).
+func (p *Procfs) startNs(ticks uint64) uint64 {
+	b := ticks * p.tickNs
+	if b < p.bootOff {
+		return 0
+	}
+	return b - p.bootOff
+}
+
+// bootOffset reads CLOCK_BOOTTIME - CLOCK_MONOTONIC, bracketing the boottime
+// read with two monotonic reads.
+func bootOffset() uint64 {
+	var m1, b, m2 unix.Timespec
+	_ = unix.ClockGettime(unix.CLOCK_MONOTONIC, &m1)
+	_ = unix.ClockGettime(unix.CLOCK_BOOTTIME, &b)
+	_ = unix.ClockGettime(unix.CLOCK_MONOTONIC, &m2)
+	mono := (uint64(m1.Nano()) + uint64(m2.Nano())) / 2
+	if bt := uint64(b.Nano()); bt > mono {
+		return bt - mono
+	}
+	return 0
+}
+
+// nextBootOffset keeps the previous offset unless the clocks moved apart by
+// at least a tick (a suspend): read-to-read jitter must not change StartNs,
+// or every process would look new in each keyframe.
+func nextBootOffset(prev, now, tickNs uint64) uint64 {
+	if now > prev+tickNs/2 || prev > now+tickNs/2 {
+		return now
+	}
+	return prev
 }
 
 // Sockets parses /proc/net/tcp and /proc/net/tcp6.
@@ -136,6 +176,7 @@ func (p *Procfs) Sockets() ([]Socket, Cost, error) {
 				s.SendQ, s.RecvQ = uint32(tx), uint32(rx)
 			}
 			s.UID = uint32(atou(fs[7]))
+			s.Inode = uint32(atou(fs[9]))
 			s.Family = unix.AF_INET
 			if f == "/net/tcp6" {
 				s.Family = unix.AF_INET6

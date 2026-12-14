@@ -109,6 +109,9 @@ type incident struct {
 	rollAtFreeze rolling.Stats
 	adaptStart   int
 	record       *IncidentRecord
+	// governor levels: in effect at the freeze (pre window, normal policy),
+	// at capture start (after the reset) and the highest during capture
+	levelAtFreeze, levelStart, levelMax int
 }
 
 type persistResult struct {
@@ -154,12 +157,16 @@ type Recorder struct {
 	deferredRules map[string]bool
 	govLevel      int
 	lowTicks      int
-	adaptations   []Adaptation
-	history       []*IncidentRecord
-	trigCounts    map[string]uint64
-	attached      []string
-	attachFailed  map[string]string
-	startMono     uint64
+	// govSkip: the next sample interval straddles a state change (it was
+	// collected under the previous mode's kernel policy), so the governor
+	// does not judge it against the new mode's budget
+	govSkip      bool
+	adaptations  []Adaptation
+	history      []*IncidentRecord
+	trigCounts   map[string]uint64
+	attached     []string
+	attachFailed map[string]string
+	startMono    uint64
 
 	received, malformed, queueDropped, dumpWritten atomic.Uint64
 	incidentsTotal, persistFailures                atomic.Uint64
@@ -307,16 +314,29 @@ func (r *Recorder) initKeyframes() {
 		if r.kfLast == nil {
 			return sysinfo.ScanProcs(buf)
 		}
-		buf = buf[:0]
-		for _, p := range r.kfLast.Processes {
-			buf = append(buf, sysinfo.ProcCPU{PID: int(p.PID), Comm: p.Comm, Ticks: p.CPUNs / 1e7, StartTime: p.StartNs / 1e7})
-		}
-		return buf
+		return procCPUFromKeyframe(buf, r.kfLast)
 	}
 	r.mu.Lock()
 	r.kfCol, r.kfIter, r.kfMethod, r.kfNote = col, iter, method, note
 	r.kfStore, r.det = store, snapshot.NewDetector()
 	r.mu.Unlock()
+}
+
+// procCPUFromKeyframe converts a keyframe's process table into the sampler's
+// per-process CPU table. Process.PID is the id in the process's innermost pid
+// namespace (every container has a PID 1); HostPID is the init-namespace id
+// that kernel events carry (0 under the procfs fallback, which reads host
+// ids). Keyed by the in-container id, the analysis merged every pod's PID 1.
+func procCPUFromKeyframe(buf []sysinfo.ProcCPU, k *snapshot.Keyframe) []sysinfo.ProcCPU {
+	buf = buf[:0]
+	for _, p := range k.Processes {
+		pid := p.PID
+		if p.HostPID != 0 {
+			pid = p.HostPID
+		}
+		buf = append(buf, sysinfo.ProcCPU{PID: int(pid), Comm: p.Comm, Ticks: p.CPUNs / 1e7, StartTime: p.StartNs / 1e7})
+	}
+	return buf
 }
 
 // takeKeyframe reads one keyframe and stores it. Called from the Run goroutine
@@ -394,11 +414,17 @@ func (r *Recorder) applyConfig() error {
 	if r.cfg.ContinuousDump != "" {
 		level = 0 // the baseline must not adapt, by definition
 	}
+	return r.k.SetConfig(r.kernelConfig(mc, level))
+}
+
+// kernelConfig is the kernel policy applyConfig installs for mc at a
+// governor level (operator focus included). Caller holds r.mu.
+func (r *Recorder) kernelConfig(mc ModeConfig, level int) kbpf.Config {
 	kc := r.cfg.Policy.Kernel(mc, level)
 	if r.cfg.ContinuousDump == "" { // the baseline records everything
 		kc.FocusTgid, kc.FocusCgroup = r.focusTgid, r.focusCgroup
 	}
-	return r.k.SetConfig(kc)
+	return kc
 }
 
 // Run blocks until ctx is cancelled.
@@ -575,6 +601,12 @@ func (r *Recorder) governor(s sampler.Sample) {
 	if r.cfg.ContinuousDump != "" {
 		return
 	}
+	if r.govSkip {
+		// e.g. the first tick in Persisting carries the incident policy's
+		// event rate; against the normal budget it would step up falsely
+		r.govSkip = false
+		return
+	}
 	limit := r.cfg.Policy.MaxEventsPerSecNormal
 	if r.state == Capturing {
 		limit = r.cfg.Policy.MaxEventsPerSecIncident
@@ -612,10 +644,16 @@ func (r *Recorder) addAdaptation(reason string) {
 		r.log.Error("apply config", "err", err)
 	}
 	r.log.Info("governor", "level", r.govLevel, "reason", reason)
+	if r.state == Capturing && r.inc != nil {
+		r.inc.levelMax = max(r.inc.levelMax, r.govLevel)
+	}
 }
 
 func (r *Recorder) setState(s State) {
 	r.log.Info("state", "from", r.state, "to", s)
+	if s != r.state {
+		r.govSkip = true
+	}
 	r.state = s
 }
 
@@ -688,6 +726,7 @@ func (r *Recorder) startIncident(t trigger.Trigger) {
 		r.history = r.history[1:]
 	}
 	r.inc = inc
+	inc.levelAtFreeze = r.govLevel
 	r.incidentsTotal.Add(1)
 	// The governor level reached in Normal mode was earned against the normal
 	// budget, and the fault itself usually drove it up (a CPU incident floods
@@ -702,6 +741,7 @@ func (r *Recorder) startIncident(t trigger.Trigger) {
 		r.log.Info("governor", "level", 0, "reason", "incident capture started", "from", r.govLevel)
 		r.govLevel, r.lowTicks = 0, 0
 	}
+	inc.levelStart, inc.levelMax = r.govLevel, r.govLevel
 	r.setState(Capturing)
 	if err := r.applyConfig(); err != nil {
 		r.log.Error("apply incident config", "err", err)
@@ -729,19 +769,55 @@ type CaptureStats struct {
 	UserspaceReceived  uint64                         `json:"userspace_received_cumulative"`
 	UserspaceMalformed uint64                         `json:"userspace_malformed_cumulative"`
 	GovernorLevelEnd   int                            `json:"governor_level_at_end"`
-	Adaptations        []Adaptation                   `json:"adaptations_during_incident"`
-	KernelPolicy       map[string]kbpf.Config         `json:"kernel_policy_applied"`
-	MapMemoryBytes     map[string]uint64              `json:"bpf_map_memlock_bytes"`
-	AgentRSSBytes      uint64                         `json:"agent_rss_bytes"`
-	AgentCPUSeconds    float64                        `json:"agent_cpu_seconds_cumulative"`
-	AttachedHooks      []string                       `json:"attached_hooks"`
-	FailedHooks        map[string]string              `json:"failed_hooks"`
+	// governor level in effect for the pre window (at the freeze), at
+	// capture start, and the highest reached during capture
+	GovernorLevelAtFreeze    int          `json:"governor_level_at_freeze"`
+	GovernorLevelCaptureFrom int          `json:"governor_level_capture_start"`
+	GovernorLevelCaptureMax  int          `json:"governor_level_capture_max"`
+	Adaptations              []Adaptation `json:"adaptations_during_incident"`
+	// kernel policy actually installed: "normal" at the freeze level (pre
+	// window), the capture mode at its start level and, if the governor
+	// stepped up during capture, "<mode>@max_level" at the highest level
+	KernelPolicy    map[string]kbpf.Config `json:"kernel_policy_applied"`
+	MapMemoryBytes  map[string]uint64      `json:"bpf_map_memlock_bytes"`
+	AgentRSSBytes   uint64                 `json:"agent_rss_bytes"`
+	AgentCPUSeconds float64                `json:"agent_cpu_seconds_cumulative"`
+	AttachedHooks   []string               `json:"attached_hooks"`
+	FailedHooks     map[string]string      `json:"failed_hooks"`
+}
+
+// drainMax bounds how long endCapture waits for the ring buffer reader to
+// catch up with the capture end (the Run goroutine holds r.mu meanwhile).
+const (
+	drainMax  = 100 * time.Millisecond
+	drainIdle = 10 * time.Millisecond
+	// lateSettle: how long the persister waits before reading the late
+	// arrival count, so stragglers past the drain are counted
+	lateSettle = 50 * time.Millisecond
+)
+
+// drainReader waits, at most max, until the reader has appended an event
+// stamped at or after target or has been idle for drainIdle: events still
+// unread in the BPF ring buffer at EndCapture would go to the next history
+// instead of the post window.
+func (r *Recorder) drainReader(target uint64, maxWait time.Duration) {
+	t0 := time.Now()
+	last, idleSince := r.received.Load(), t0
+	for time.Since(t0) < maxWait && r.buf.NewestTs() < target {
+		time.Sleep(time.Millisecond)
+		if n := r.received.Load(); n != last {
+			last, idleSince = n, time.Now()
+		} else if time.Since(idleSince) >= drainIdle {
+			return
+		}
+	}
 }
 
 func (r *Recorder) endCapture(reason string) {
 	inc := r.inc
-	inc.post = r.buf.EndCapture()
-	end := event.MonoNow()
+	r.drainReader(event.MonoNow(), drainMax)
+	post, end := r.buf.EndCaptureAt(event.MonoNow)
+	inc.post = post
 	r.setState(Persisting)
 	if err := r.applyConfig(); err != nil {
 		r.log.Error("restore normal config", "err", err)
@@ -793,15 +869,21 @@ func (r *Recorder) endCapture(reason string) {
 	}
 	st := r.smp.LastStats
 	self := sysinfo.ReadSelf()
-	kp := map[string]kbpf.Config{"normal": r.cfg.Policy.Kernel(r.cfg.Policy.Normal, 0)}
+	kp := map[string]kbpf.Config{"normal": r.kernelConfig(r.cfg.Policy.Normal, inc.levelAtFreeze)}
+	capMode, capMC := "capture:normal", r.cfg.Policy.Normal
 	if mc, ok := r.cfg.Policy.Incident[inc.category]; ok {
-		kp["incident:"+inc.category] = r.cfg.Policy.Kernel(mc, 0)
+		capMode, capMC = "incident:"+inc.category, mc
+	}
+	kp[capMode] = r.kernelConfig(capMC, inc.levelStart)
+	if inc.levelMax > inc.levelStart {
+		kp[capMode+"@max_level"] = r.kernelConfig(capMC, inc.levelMax)
 	}
 	cs := CaptureStats{
 		IncidentID: inc.id, EndReason: reason, CaptureSeconds: inc.record.CaptureSeconds,
 		RollingAtFreeze: inc.rollAtFreeze, RollingAtEnd: rollEnd, KernelWindowDeltas: deltas,
 		KernelAnomalies:   map[string]uint64{"sched_delay_over_10s_discarded": st[kbpf.StSchedAnomaly], "block_complete_without_issue": st[kbpf.StBlockNoIssue]},
 		UserspaceReceived: r.received.Load(), UserspaceMalformed: r.malformed.Load(), GovernorLevelEnd: r.govLevel,
+		GovernorLevelAtFreeze: inc.levelAtFreeze, GovernorLevelCaptureFrom: inc.levelStart, GovernorLevelCaptureMax: inc.levelMax,
 		Adaptations:  append([]Adaptation{}, r.adaptations[min(inc.adaptStart, len(r.adaptations)):]...),
 		KernelPolicy: kp, MapMemoryBytes: r.k.MapMemory(), AgentRSSBytes: self.RSSBytes, AgentCPUSeconds: self.CPUSeconds,
 		AttachedHooks: r.attached, FailedHooks: r.attachFailed,
@@ -818,7 +900,13 @@ func (r *Recorder) endCapture(reason string) {
 		in.KeyframeDelta = r.cfg.Keyframes.Delta
 	}
 	lim := r.cfg.Limits
+	buf := r.buf
 	go func() {
+		time.Sleep(lateSettle)
+		if n := buf.LateSinceEnd(); n > 0 {
+			in.Loss.ArrivedAfterCaptureEnd = n
+			in.Loss.Notes = append(in.Loss.Notes, fmt.Sprintf("%d events stamped before the capture end were read from the kernel ring buffer after it (reader lag) and are not in this bundle", n))
+		}
 		t0 := time.Now()
 		dir, man, err := bundle.Write(lim, in, func(d string) (any, string, error) {
 			res, err := analysis.Dir(d)
@@ -969,7 +1057,10 @@ type Status struct {
 	TriggerRules     []trigger.RuleStatus `json:"trigger_rules"`
 	SchedBackend     string               `json:"sched_backend"`
 	SchedBackendNote string               `json:"sched_backend_note,omitempty"`
-	Keyframes        *KeyframeStatus      `json:"keyframes,omitempty"`
+	// procfs reads that failed per source; the affected signal is invalid
+	// for that tick (see sampler.Sample.Invalid)
+	SamplerReadErrors map[string]uint64 `json:"sampler_read_errors,omitempty"`
+	Keyframes         *KeyframeStatus   `json:"keyframes,omitempty"`
 }
 
 // CollectionHealth describes evidence collection independently of process liveness.
@@ -1073,7 +1164,7 @@ func (r *Recorder) Status() Status {
 		TriggerCounts: map[string]uint64{}, AttachedHooks: r.attached, FailedHooks: r.attachFailed,
 		SchedBackend: r.k.Backend, SchedBackendNote: r.k.BackendNote,
 		MapMemory: r.k.MapMemory(), Received: r.received.Load(), QueueDropped: r.queueDropped.Load(), Policy: r.cfg.Policy,
-		TriggerRules: r.trg.Status()}
+		TriggerRules: r.trg.Status(), SamplerReadErrors: r.smp.ReadErrors()}
 	now := event.MonoNow()
 	s.UptimeSeconds = float64(now-r.startMono) / 1e9
 	if s.Rolling.OldestTs > 0 && now > s.Rolling.OldestTs {

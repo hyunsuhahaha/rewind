@@ -59,13 +59,18 @@ service:
   # command names, socket tables and incident bundles.
   # - 127.0.0.1 (default): node-local only. Reach the dashboard with
   #   `kubectl -n <ns> port-forward pod/<rewind-pod> 9090`.
-  # - 0.0.0.0 (or a node address): reachable from the network. Set
-  #   auth.existingSecret so non-loopback clients need a bearer token, and
-  #   restrict the port with a NetworkPolicy / firewall.
+  #   Needs hostNetwork: true (the chart refuses otherwise: the kubelet would
+  #   probe the pod IP, which a loopback listener does not answer).
+  # - 0.0.0.0 (or a node address): reachable from the network. Requires
+  #   auth.existingSecret (the chart refuses to render without it) so
+  #   non-loopback clients need a bearer token; restrict the port with a
+  #   NetworkPolicy / firewall too.
   listen: 127.0.0.1
 
 # Bearer tokens, read from an existing Secret (keys below). Loopback clients
-# (port-forward) need none; /readyz is always open for the kubelet.
+# (port-forward) need no read token; /readyz and /livez are always open for
+# the kubelet. A request relayed by a local proxy (X-Forwarded-For,
+# Forwarded, X-Real-IP) is not treated as loopback.
 #   kubectl -n kube-system create secret generic rewind-auth \
 #     --from-literal=read-token=$(openssl rand -hex 32) \
 #     --from-literal=control-token=$(openssl rand -hex 32)
@@ -82,7 +87,17 @@ auth:
   # or curl -H "Authorization: Bearer $(kubectl -n kube-system get secret \
   #   rewind-control-token -o jsonpath='{.data.control-token}' | base64 -d)"
   # false: loopback clients may change controls without a token (lab only).
+  #
+  # GitOps (ArgoCD, Flux, `helm template | kubectl apply`): the generated
+  # token is kept across upgrades with `lookup`, which returns nothing when
+  # the chart is rendered without cluster access, so every render generates
+  # a NEW token and clients holding the old one break. Use existingSecret
+  # (created out of band, e.g. sealed-secrets / external-secrets) there.
   generateControlToken: true
+  # Listen beyond loopback without existingSecret: no read token, anyone who
+  # reaches the port reads process lists, socket tables and bundles (and the
+  # pod gets prometheus.io/scrape annotations). Lab only.
+  allowUnauthenticatedReads: false
 
 # Host names (besides IP literals and localhost) the API accepts in the Host
 # header: a DNS-rebinding guard. Add the names clients use, e.g. node names.

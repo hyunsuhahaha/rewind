@@ -79,6 +79,7 @@ func parseDiag(m []byte) Socket {
 	s.RecvQ = binary.LittleEndian.Uint32(m[56:])
 	s.SendQ = binary.LittleEndian.Uint32(m[60:])
 	s.UID = binary.LittleEndian.Uint32(m[64:])
+	s.Inode = binary.LittleEndian.Uint32(m[68:])
 	s.Full = s.State != 6 && s.State != 3 && s.State != 12
 	// rtattrs follow the fixed header
 	a := m[inetDiagMsgLen:]

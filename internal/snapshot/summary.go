@@ -6,7 +6,7 @@ import (
 
 // ProcRate is a process's CPU use between two keyframes.
 type ProcRate struct {
-	PID      uint32  `json:"pid"`
+	PID      uint32  `json:"pid"` // host pid (Process.HostKey): unique on the node, the pid kernel events carry
 	Comm     string  `json:"comm"`
 	State    string  `json:"state"`
 	Cores    float64 `json:"cores"`
@@ -92,7 +92,7 @@ func procRates(prev, cur *Keyframe) map[ProcID]ProcRate {
 		}
 	}
 	for _, p := range cur.Processes {
-		r := ProcRate{PID: p.PID, Comm: p.Comm, State: p.State, RSSBytes: p.RSSBytes, Threads: p.Threads, Running: p.RunningThreads, DThreads: p.DThreads}
+		r := ProcRate{PID: p.HostKey(), Comm: p.Comm, State: p.State, RSSBytes: p.RSSBytes, Threads: p.Threads, Running: p.RunningThreads, DThreads: p.DThreads}
 		if old, ok := pm[p.ID()]; ok && dt > 0 && p.CPUNs >= old {
 			r.Cores = float64(int64((float64(p.CPUNs-old)/1e9/dt)*1000)) / 1000
 		}
@@ -225,7 +225,7 @@ func Summarize(kfs []*Keyframe, evs []SockEvent, trigTs uint64, sampledOut, lost
 	}
 	for _, p := range kfs[0].Processes {
 		if !now[p.ID()] {
-			s.GoneProcesses = append(s.GoneProcesses, ProcRate{PID: p.PID, Comm: p.Comm, State: p.State, RSSBytes: p.RSSBytes, Threads: p.Threads})
+			s.GoneProcesses = append(s.GoneProcesses, ProcRate{PID: p.HostKey(), Comm: p.Comm, State: p.State, RSSBytes: p.RSSBytes, Threads: p.Threads})
 		}
 	}
 	sort.Slice(s.NewProcesses, func(i, j int) bool { return s.NewProcesses[i].Cores > s.NewProcesses[j].Cores })
