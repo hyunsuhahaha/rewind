@@ -26,6 +26,9 @@ const SchemaVersion = "rewind.bundle/v1"
 const (
 	StatusComplete   = "complete"
 	StatusIncomplete = "incomplete"
+	// StatusSealed: raw evidence sealed at incident time, not yet
+	// materialised into a bundle (see seal.go)
+	StatusSealed = "sealed"
 
 	OriginLive      = "live-kernel"
 	OriginSynthetic = "synthetic"
@@ -94,6 +97,10 @@ type Manifest struct {
 	Loss               Loss                `json:"loss"`
 	ClockSync          []event.ClockPair   `json:"clock_sync"`
 	Errors             []string            `json:"errors,omitempty"`
+	// Seal is set when the bundle was materialised from a raw seal: when the
+	// evidence was sealed on the node and what sealing cost, vs. when the
+	// bundle files were produced.
+	Seal *SealInfo `json:"seal,omitempty"`
 }
 
 type Metrics struct {

@@ -60,6 +60,20 @@ type Config struct {
 	// DisableTriggers turns off automatic triggers (manual only).
 	DisableTriggers bool
 	Keyframes       KeyframeConfig
+	Seal            SealConfig
+}
+
+// SealConfig: persist incidents as raw seals (bundle.Seal) and materialise
+// them into bundles later, off the incident (docs/raw-seal.md).
+type SealConfig struct {
+	Enabled  bool
+	Compress bool
+	// MaterializeQuiet: materialise pending seals in the background once the
+	// recorder has been in Normal this long. 0 = only on demand (the API
+	// materialises an incident when it is opened; `rewind materialize`).
+	MaterializeQuiet time.Duration
+	// LowPriority runs background materialisation at nice 19 / idle I/O class.
+	LowPriority bool
 }
 
 // KeyframeConfig controls state keyframes (process + TCP socket tables).
@@ -88,7 +102,7 @@ type IncidentRecord struct {
 	ID             string  `json:"id"`
 	TriggerType    string  `json:"trigger_type"`
 	TriggerWall    string  `json:"trigger_wall"`
-	State          string  `json:"state"` // capturing | persisting | persisted | failed | skipped_low_disk
+	State          string  `json:"state"` // capturing | persisting | sealed | persisted | failed | skipped_low_disk
 	Dir            string  `json:"dir,omitempty"`
 	Error          string  `json:"error,omitempty"`
 	CaptureSeconds float64 `json:"capture_seconds"`
@@ -121,6 +135,8 @@ type persistResult struct {
 	err   error
 	dur   time.Duration
 	bytes int64
+	// sealed: dir is a raw seal (bundle.Seal), not yet a bundle
+	sealed bool
 }
 
 type manualReq struct {
@@ -172,6 +188,11 @@ type Recorder struct {
 	incidentsTotal, persistFailures                atomic.Uint64
 	lastCaptureSec, lastPersistSec                 atomic.Value
 	lastBundleBytes                                atomic.Int64
+	// raw seal: when the recorder last entered Normal, and the background
+	// materialiser (one at a time)
+	normalSince   uint64
+	materializing atomic.Bool
+	materialized  atomic.Uint64
 
 	manualCh    chan manualReq
 	persistDone chan persistResult
@@ -559,7 +580,59 @@ func (r *Recorder) onTick(n int) {
 			r.setState(Normal)
 			r.rearmDeferred()
 		}
+	case Normal:
+		r.maybeMaterializeLocked(now)
 	}
+}
+
+// maybeMaterializeLocked turns pending raw seals into bundles once the node
+// has been quiet (Normal, no capture) for SealConfig.MaterializeQuiet. One
+// seal per run; the work runs off the control loop.
+func (r *Recorder) maybeMaterializeLocked(now uint64) {
+	q := r.cfg.Seal.MaterializeQuiet
+	if q <= 0 || now < r.normalSince+uint64(q) || !r.materializing.CompareAndSwap(false, true) {
+		return
+	}
+	lim, low := r.cfg.Limits, r.cfg.Seal.LowPriority
+	r.bgWG.Add(1)
+	go func() {
+		defer r.bgWG.Done()
+		defer r.materializing.Store(false)
+		pending := bundle.PendingSeals(lim.Dir)
+		if len(pending) == 0 {
+			return
+		}
+		run := func() {
+			t0 := time.Now()
+			dir, _, err := bundle.Materialize(lim, pending[0], analyzeDir)
+			if err != nil {
+				r.log.Error("materialize", "seal", pending[0], "err", err)
+				return
+			}
+			r.materialized.Add(1)
+			r.log.Info("materialized", "dir", dir, "seconds", time.Since(t0).Seconds())
+			r.mu.Lock()
+			for _, rec := range r.history {
+				if rec.Dir == pending[0] {
+					rec.Dir, rec.State = dir, "persisted"
+				}
+			}
+			if r.lastDir == pending[0] {
+				r.lastDir = dir
+			}
+			r.mu.Unlock()
+		}
+		if low {
+			bundle.RunLowPriority(run)
+		} else {
+			run()
+		}
+	}()
+}
+
+func analyzeDir(d string) (any, string, error) {
+	res, err := analysis.Dir(d)
+	return res, res.Verdict, err
 }
 
 // deferTrigger remembers a rule that fired while the node could not start a
@@ -653,6 +726,9 @@ func (r *Recorder) setState(s State) {
 	r.log.Info("state", "from", r.state, "to", s)
 	if s != r.state {
 		r.govSkip = true
+		if s == Normal {
+			r.normalSince = event.MonoNow()
+		}
 	}
 	r.state = s
 }
@@ -900,6 +976,7 @@ func (r *Recorder) endCapture(reason string) {
 		in.KeyframeDelta = r.cfg.Keyframes.Delta
 	}
 	lim := r.cfg.Limits
+	sc := r.cfg.Seal
 	buf := r.buf
 	go func() {
 		time.Sleep(lateSettle)
@@ -908,10 +985,12 @@ func (r *Recorder) endCapture(reason string) {
 			in.Loss.Notes = append(in.Loss.Notes, fmt.Sprintf("%d events stamped before the capture end were read from the kernel ring buffer after it (reader lag) and are not in this bundle", n))
 		}
 		t0 := time.Now()
-		dir, man, err := bundle.Write(lim, in, func(d string) (any, string, error) {
-			res, err := analysis.Dir(d)
-			return res, res.Verdict, err
-		})
+		if sc.Enabled {
+			path, info, err := bundle.Seal(lim, in, bundle.SealOptions{Compress: sc.Compress})
+			r.persistDone <- persistResult{inc: inc, dir: path, err: err, dur: time.Since(t0), bytes: info.SealBytes, sealed: true}
+			return
+		}
+		dir, man, err := bundle.Write(lim, in, analyzeDir)
 		var bytes int64
 		for _, f := range man.Files {
 			bytes += f.Bytes
@@ -938,6 +1017,8 @@ func (r *Recorder) finishPersist(pr persistResult) {
 	case pr.err != nil:
 		rec.State, rec.Error = "failed", pr.err.Error()
 		r.persistFailures.Add(1)
+	case pr.sealed:
+		rec.State = "sealed"
 	default:
 		rec.State = "persisted"
 	}
@@ -959,7 +1040,19 @@ func (r *Recorder) appendLate(dir string, t trigger.Trigger) {
 	if dir == "" {
 		return
 	}
-	f, err := os.OpenFile(filepath.Join(dir, "late-signals.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
+	path := filepath.Join(dir, "late-signals.jsonl")
+	if bundle.IsSealPath(dir) {
+		path = bundle.LateSignalsPath(dir)
+		if _, err := os.Stat(dir); err != nil { // materialised meanwhile
+			id := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(dir), "sealed-incident-"), ".rwseal")
+			d, ok := bundle.Find(r.cfg.Limits.Dir, id)
+			if !ok {
+				return
+			}
+			path = filepath.Join(d, "late-signals.jsonl")
+		}
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
 	if err != nil {
 		return
 	}

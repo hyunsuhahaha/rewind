@@ -105,6 +105,10 @@ func List(root string) []Summary {
 	ents, _ := os.ReadDir(root)
 	var out []Summary
 	for _, e := range ents {
+		if e.Type().IsRegular() && IsSealPath(e.Name()) {
+			out = append(out, sealSummary(filepath.Join(root, e.Name())))
+			continue
+		}
 		if !e.IsDir() || !strings.HasPrefix(e.Name(), "incident-") {
 			continue
 		}
@@ -149,13 +153,14 @@ func List(root string) []Summary {
 	return out
 }
 
-// Prune deletes oldest bundles until total+reserve <= MaxTotalBytes and the
+// Prune deletes oldest bundles (raw seals count as bundles) until total+reserve <= MaxTotalBytes and the
 // count limit holds. Incomplete bundles are pruned first.
 func Prune(lim Limits, reserve int64) []string {
 	all := List(lim.Dir)
 	sort.Slice(all, func(i, j int) bool {
-		if (all[i].Status == StatusComplete) != (all[j].Status == StatusComplete) {
-			return all[i].Status != StatusComplete
+		// incomplete first; a pending raw seal is complete evidence
+		if (all[i].Status == StatusIncomplete) != (all[j].Status == StatusIncomplete) {
+			return all[i].Status == StatusIncomplete
 		}
 		return all[i].CreatedAt.Before(all[j].CreatedAt)
 	})
@@ -167,6 +172,9 @@ func Prune(lim Limits, reserve int64) []string {
 	for len(all) > 0 && (total+reserve > lim.MaxTotalBytes || len(all) > lim.MaxCount) {
 		s := all[0]
 		all = all[1:]
+		if IsSealPath(s.Dir) {
+			_ = os.Remove(LateSignalsPath(s.Dir))
+		}
 		if err := os.RemoveAll(s.Dir); err == nil {
 			total -= s.Bytes
 			removed = append(removed, s.ID)

@@ -81,6 +81,7 @@ REWIND의 접근:
 | 항상 전부 기록(비교군) 대비 | CPU 1/16, p95 증가폭 약 1/9 | 〃 |
 | 스케줄러 hook 최적화 (LRU → task storage) | 호출당 커널 시간 −41%, 커널 CPU −53% | [optimization.md](docs/optimization.md) |
 | 상태 키프레임 추가 후 에이전트 CPU | −49% (기존 2초마다 `/proc` 순회를 대체) | [state-snapshot.md](docs/state-snapshot.md) |
+| 장애 직후 저장 비용 (raw seal vs 즉시 번들 생성, 이벤트 64 MiB + 키프레임 90장) | CPU 4.26 → 0.10 s (1/42), CPU 포화 시 13.2 → 0.26 s (1/51), 힙 피크 1/11. 번들 생성은 조용해진 뒤로 미룸 | [raw-seal.md](docs/raw-seal.md) |
 | **k3s VM (VirtualBox, 4 vCPU, 커널 7.0)** HTTP 처리량 | 수집 OFF 585 → ON 245 req/s (**−58%**), p95 31 → 89 ms² | [sre-validation.md](docs/sre-validation.md) |
 
 ¹ 기준선 자체의 반복 간 변동(±17%)보다 작은 값이라 "예산 충족"으로는 주장하지 않음<br>
@@ -140,7 +141,7 @@ curl -XPOST 127.0.0.1:9090/api/trigger -H 'Content-Type: application/json' -d '{
 ./bin/rewind console --agent node-a=http://10.0.0.11:9090,/etc/rewind/a.token
 ```
 
-주요 플래그: `--retention 120s --capture 30s --pre-mb 32 --post-mb 32 --keyframe-every 2 --max-total-mb 1024 --control-token-file`. 기본 정책 확인: `rewind agent --print-policy`
+주요 플래그: `--retention 120s --capture 30s --pre-mb 32 --post-mb 32 --keyframe-every 2 --max-total-mb 1024 --control-token-file --seal --materialize-quiet 60s`. 기본 정책 확인: `rewind agent --print-policy`
 
 ## 문서
 
@@ -148,6 +149,8 @@ curl -XPOST 127.0.0.1:9090/api/trigger -H 'Content-Type: application/json' -d '{
 |---|---|
 | [design.md](docs/design.md) | 설계와 트레이드오프 |
 | [state-snapshot.md](docs/state-snapshot.md) | 상태 키프레임·컴포넌트 설계, 결정마다 원본 벤치마크와 기각한 대안 |
+| [raw-seal.md](docs/raw-seal.md) | 장애 시점엔 원시 봉인, 번들 생성·분석은 나중에: 형식, 동등성, 비용 측정 |
+| [research/poc-prior-art.md](docs/research/poc-prior-art.md) | PoC 선행연구 스터디: 가치 기반 보존·예측 압축, 자원 직교 관측, 트레이스×커널 증거 결합 (원 노트: `docs/research/notes/`) |
 | [console.md](docs/console.md) | 런타임 컨트롤, 플릿 콘솔, 보안 검토 |
 | [optimization.md](docs/optimization.md) | 관찰자 효과 감사와 스케줄러 hook 최적화 (전/후) |
 | [results.md](docs/results.md) | 장애 실험, 오버헤드 벤치마크 |
