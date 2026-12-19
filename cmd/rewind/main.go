@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -99,11 +100,31 @@ func agent(args []string, log *slog.Logger) int {
 	kfMemDelta := fs.Bool("keyframe-mem-delta", true, "hold keyframe history in memory as row-level deltas")
 	seal := fs.Bool("seal", true, "persist incidents as raw seals (no decoding on the node at incident time) and materialise bundles later")
 	sealMode := fs.String("seal-mode", "auto", "how to seal: auto (per incident from measured pressure: hold in memory while the disk is saturated, raw otherwise) | raw | compress")
+	features := fs.String("features", "", "feature flags on at start, comma separated: trace_ingest (accept OTel spans at /v1/traces and join them with kernel evidence), trace_trigger (a slow span freezes the evidence). Runtime: PATCH /api/control; read: POST /ofrep/v1/evaluate/flags")
+	traceTrigMs := fs.Int("trace-trigger-ms", 1000, "trace_trigger: span duration that freezes the evidence")
+	traceSpans := fs.Int("trace-spans", 100000, "trace_ingest: spans held in memory (oldest dropped first)")
 	sealHold := fs.Duration("seal-hold-max", 120*time.Second, "auto mode: longest time evidence is held in memory while the disk is saturated (0 = never hold; compressed seal instead)")
 	sealCompress := fs.Bool("seal-compress", false, "same as --seal-mode=compress")
 	matQuiet := fs.Duration("materialize-quiet", 60*time.Second, "materialise pending seals after the recorder has been in Normal this long (0 = only when opened or via `rewind materialize`)")
 	matLow := fs.Bool("materialize-low-priority", true, "materialise in the background at nice 19 and the idle I/O class")
 	_ = fs.Parse(args)
+	on := splitList(*features)
+	for _, f := range on {
+		known := false
+		for _, d := range capture.FeatureDefs {
+			if d.Name == f {
+				known = true
+				if d.Requires != "" && !slices.Contains(on, d.Requires) {
+					log.Error("--features: "+f+" requires "+d.Requires, "got", *features)
+					return 2
+				}
+			}
+		}
+		if !known {
+			log.Error("--features: unknown feature", "name", f)
+			return 2
+		}
+	}
 	switch *sealMode {
 	case capture.SealModeAuto, capture.SealModeRaw, capture.SealModeCompress:
 	default:
@@ -140,7 +161,8 @@ func agent(args []string, log *slog.Logger) int {
 		Keyframes: capture.KeyframeConfig{Enabled: *kfOn && *dump == "", Method: *kfMethod, HostNetNSOnly: *kfHostNS, EveryNormal: *kfEvery, EveryCapture: *kfEveryCap,
 			MaxBytes: *kfMB << 20, Delta: *kfDelta, MemDelta: *kfMemDelta},
 		Seal: capture.SealConfig{Enabled: *seal && *dump == "", Mode: *sealMode, Compress: *sealCompress, HoldMax: *sealHold,
-			MaterializeQuiet: *matQuiet, LowPriority: *matLow}}, log)
+			MaterializeQuiet: *matQuiet, LowPriority: *matLow},
+		Features: splitList(*features), TraceTriggerMs: *traceTrigMs, TraceSpans: *traceSpans}, log)
 	if err != nil {
 		log.Error("start recorder", "err", err)
 		return 1

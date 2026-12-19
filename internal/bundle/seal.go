@@ -63,6 +63,7 @@ const (
 	secPost      = 3
 	secWindow    = 4 // frozen keyframe window (compact entries)
 	secKeyframes = 5 // materialised keyframes (non-frozen path)
+	secSpans     = 6 // trace spans (JSON), feature trace_ingest
 )
 
 // SealInfo describes the raw seal a bundle was materialised from.
@@ -112,6 +113,7 @@ type sealMeta struct {
 	Mode          string            `json:"mode,omitempty"`
 	Reason        string            `json:"reason,omitempty"`
 	HeldSeconds   float64           `json:"held_seconds,omitempty"`
+	Host          string            `json:"host,omitempty"`
 }
 
 type snapMeta struct {
@@ -214,7 +216,7 @@ func Seal(lim Limits, in Input, opt SealOptions) (path string, info SealInfo, er
 		Trigger: in.Trigger, Related: in.Related, FreezeMono: in.FreezeMono, EndMono: in.EndMono, EndReason: in.EndReason,
 		Samples: in.Samples, Clock: in.Clock, Loss: in.Loss, KeyframeDelta: in.KeyframeDelta,
 		RecordSize: event.RecordSize, Pre: metaOf(in.Pre), Post: metaOf(in.Post),
-		Mode: opt.Mode, Reason: opt.Reason, HeldSeconds: opt.HeldSeconds,
+		Mode: opt.Mode, Reason: opt.Reason, HeldSeconds: opt.HeldSeconds, Host: in.Host,
 	}
 	if in.Pre != nil && in.Pre.RecordSize() > 0 {
 		meta.RecordSize = in.Pre.RecordSize()
@@ -273,6 +275,13 @@ func Seal(lim Limits, in Input, opt SealOptions) (path string, info SealInfo, er
 	sw.snapshot(secPost, in.Post)
 	if kfKind != 0 {
 		sw.bytes(kfKind, kf.Bytes())
+	}
+	if len(in.Spans) > 0 {
+		b, err := json.Marshal(in.Spans)
+		if err != nil {
+			return fail(err)
+		}
+		sw.bytes(secSpans, b)
 	}
 	sw.header(secEnd, 0)
 	if sw.err != nil {
@@ -402,7 +411,12 @@ func ReadSeal(path string) (Input, SealInfo, error) {
 	in.ID, in.DataOrigin, in.Node, in.AgentVersion = meta.ID, meta.DataOrigin, meta.Node, meta.AgentVersion
 	in.Trigger, in.Related, in.FreezeMono, in.EndMono, in.EndReason = meta.Trigger, meta.Related, meta.FreezeMono, meta.EndMono, meta.EndReason
 	in.Samples, in.Clock, in.Loss, in.KeyframeDelta = meta.Samples, meta.Clock, meta.Loss, meta.KeyframeDelta
-	in.Policy, in.CaptureStats = meta.Policy, meta.CaptureStats
+	in.Policy, in.CaptureStats, in.Host = meta.Policy, meta.CaptureStats, meta.Host
+	if b, ok := secs[secSpans]; ok {
+		if err := json.Unmarshal(b, &in.Spans); err != nil {
+			return in, info, fmt.Errorf("%w: spans: %v", ErrSealCorrupt, err)
+		}
+	}
 	info.SealedAt, info.SealBytes, info.Compressed = meta.SealedAt, int64(len(raw)), flags&flagDeflate != 0
 	info.Mode, info.Reason, info.HeldSeconds = meta.Mode, meta.Reason, meta.HeldSeconds
 	in.Seal = &info

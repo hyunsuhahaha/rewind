@@ -20,6 +20,7 @@ import (
 	"rewind/internal/sampler"
 	"rewind/internal/snapshot"
 	"rewind/internal/sysinfo"
+	"rewind/internal/tracejoin"
 	"rewind/internal/trigger"
 )
 
@@ -62,6 +63,17 @@ type Input struct {
 	KeyframeDelta   bool // encode keyframes as row-level deltas after the first
 	// Seal: set when this input was read back from a raw seal
 	Seal *SealInfo
+	// Spans (feature trace_ingest) overlapping the incident, joined with the
+	// events into traces.json; Host is the node's hostname for the join
+	Spans []tracejoin.Span
+	Host  string
+}
+
+// Traces is traces.json: every span held for the incident window with the
+// kernel waits that overlap it (docs/trace-join.md).
+type Traces struct {
+	Summary tracejoin.Summary  `json:"summary"`
+	Spans   []tracejoin.Joined `json:"spans"`
 }
 
 // AnalyzeFunc runs the investigation engine over a written (unpublished) bundle dir.
@@ -172,6 +184,13 @@ func Write(lim Limits, in Input, analyze AnalyzeFunc) (dir string, m Manifest, e
 			return fail(err)
 		}
 		names = append([]string{"state-keyframes.jsonl.gz"}, append(names, "state-summary.json")...)
+	}
+	if len(in.Spans) > 0 {
+		j := tracejoin.Join(in.Spans, in.Host, tracejoin.Records(preRecs, postRecs), func(m uint64) int64 { return cv.Wall(m).UnixNano() })
+		if err := writeJSON(filepath.Join(tmp, "traces.json"), Traces{Summary: tracejoin.Summarize(j), Spans: j}); err != nil {
+			return fail(err)
+		}
+		names = append(names, "traces.json")
 	}
 	var sideBytes int64
 	for _, n := range names {

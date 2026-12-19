@@ -9,6 +9,7 @@ package capture
 
 import (
 	"bufio"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -32,6 +33,7 @@ import (
 	"rewind/internal/sampler"
 	"rewind/internal/snapshot"
 	"rewind/internal/sysinfo"
+	"rewind/internal/tracejoin"
 	"rewind/internal/trigger"
 )
 
@@ -61,6 +63,11 @@ type Config struct {
 	DisableTriggers bool
 	Keyframes       KeyframeConfig
 	Seal            SealConfig
+	// Features switched on at start (FeatureDefs); runtime controls and the
+	// saved control state can change them
+	Features       []string
+	TraceTriggerMs int
+	TraceSpans     int // span buffer capacity (trace_ingest)
 }
 
 // SealConfig: persist incidents as raw seals (bundle.Seal) and materialise
@@ -211,6 +218,12 @@ type Recorder struct {
 	// saturated is written at once
 	sealNow     chan struct{}
 	sealNowOnce sync.Once
+	// trace join (traces.go)
+	spans       *tracejoin.Store
+	traceOn     atomic.Bool
+	traceTrigOn atomic.Bool
+	traceTrigNs atomic.Int64
+	hostname    string
 
 	manualCh    chan manualReq
 	persistDone chan persistResult
@@ -221,6 +234,7 @@ type Recorder struct {
 	det      *snapshot.Detector                  // state rules on periodic keyframes
 	kfNS     atomic.Pointer[[]snapshot.NetNSRef] // namespaces of the last process table
 	kfNSCost atomic.Pointer[snapshot.NetNSCost]
+	kfTIDs   atomic.Pointer[map[uint32]map[uint32]uint32] // namespaced tids (trace join)
 	// last two keyframes, for the console's node view (nodeview.go)
 	viewMu            sync.Mutex
 	viewPrev, viewCur *snapshot.Keyframe
@@ -265,6 +279,8 @@ func New(cfg Config, log *slog.Logger) (*Recorder, error) {
 		manualCh: make(chan manualReq), persistDone: make(chan persistResult, 1), sealNow: make(chan struct{}), attachFailed: map[string]string{}}
 	r.clock = event.NewClockMap(4096)
 	r.clock.Add(event.Observe())
+	r.spans = tracejoin.NewStore(cmp.Or(cfg.TraceSpans, 100_000))
+	r.hostname = hostname()
 	r.buf = rolling.New(cfg.Rolling)
 	ncpu := 1
 	if n, err := os.ReadFile("/sys/devices/system/cpu/online"); err == nil {
@@ -389,6 +405,8 @@ func (r *Recorder) takeKeyframe(reason string) *snapshot.Keyframe {
 		r.kfNS.Store(&ns)
 		nc := r.kfIter.NSCost
 		r.kfNSCost.Store(&nc)
+		tids := r.kfIter.ThreadIDs()
+		r.kfTIDs.Store(&tids)
 	}
 	r.collectComponents(k)
 	r.kfStore.Add(k)
@@ -999,6 +1017,11 @@ func (r *Recorder) endCapture(reason string) {
 		Clock: r.clock.Snapshot(from, end+1), Policy: map[string]any{"capture": r.cfg.Policy, "category": inc.category, "kernel": kp, "controls": r.ctl.clone()},
 		CaptureStats: cs, Loss: loss,
 	}
+	if r.traceOn.Load() {
+		cv := event.NewConverter(in.Clock)
+		in.Spans = r.spans.Window(cv.Wall(from).UnixNano(), cv.Wall(end).UnixNano())
+		in.Host = r.hostname
+	}
 	if r.kfStore != nil {
 		in.FrozenKeyframes = r.kfStore.FreezeWindow(from, end+1)
 		in.KeyframeDelta = r.cfg.Keyframes.Delta
@@ -1205,8 +1228,9 @@ type Status struct {
 	SchedBackendNote string               `json:"sched_backend_note,omitempty"`
 	// procfs reads that failed per source; the affected signal is invalid
 	// for that tick (see sampler.Sample.Invalid)
-	SamplerReadErrors map[string]uint64 `json:"sampler_read_errors,omitempty"`
-	Keyframes         *KeyframeStatus   `json:"keyframes,omitempty"`
+	SamplerReadErrors map[string]uint64     `json:"sampler_read_errors,omitempty"`
+	Keyframes         *KeyframeStatus       `json:"keyframes,omitempty"`
+	Traces            *tracejoin.StoreStats `json:"traces,omitempty"` // trace_ingest on
 }
 
 // CollectionHealth describes evidence collection independently of process liveness.
@@ -1320,6 +1344,7 @@ func (r *Recorder) Status() Status {
 		s.IncidentID = r.inc.id
 	}
 	s.Keyframes = r.keyframeStatus(now)
+	s.Traces = r.TraceStats()
 	if ls, ok := r.smp.Last(); ok {
 		s.LastSample = &ls
 	}

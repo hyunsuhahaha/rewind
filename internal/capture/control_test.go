@@ -75,3 +75,33 @@ func TestControlLogPersists(t *testing.T) {
 		t.Fatalf("history not newest-first: %+v", h)
 	}
 }
+
+func TestFeatureFlags(t *testing.T) {
+	c := baseControls()
+	c.Features = map[string]bool{FeatureTraceIngest: false, FeatureTraceTrigger: false}
+	c.TraceTriggerMs = 1000
+	p := func(f map[string]bool, ms *int) ControlPatch {
+		return ControlPatch{BaseVersion: 3, Actor: "op", Reason: "test", Features: f, TraceTriggerMs: ms}
+	}
+	if _, _, _, err := c.apply(p(map[string]bool{"nope": true}, nil)); err == nil || !strings.Contains(err.Error(), "unknown feature") {
+		t.Fatalf("unknown feature: %v", err)
+	}
+	if _, _, _, err := c.apply(p(map[string]bool{FeatureTraceTrigger: true}, nil)); err == nil || !strings.Contains(err.Error(), "requires trace_ingest") {
+		t.Fatalf("trigger without ingest: %v", err)
+	}
+	if _, _, _, err := c.apply(p(nil, ptr(5))); err == nil {
+		t.Fatal("trace_trigger_ms below 10 accepted")
+	}
+	n, diff, _, err := c.apply(p(map[string]bool{FeatureTraceIngest: true, FeatureTraceTrigger: true}, ptr(250)))
+	if err != nil || !n.Features[FeatureTraceIngest] || !n.Features[FeatureTraceTrigger] || n.TraceTriggerMs != 250 || len(diff) != 3 || n.Version != 4 {
+		t.Fatalf("enable: %+v diff=%v err=%v", n, diff, err)
+	}
+	if c.Features[FeatureTraceIngest] {
+		t.Fatal("apply mutated the original features")
+	}
+	// turning ingest off while trigger stays on is refused
+	n.Version = 3
+	if _, _, _, err := n.apply(p(map[string]bool{FeatureTraceIngest: false}, nil)); err == nil {
+		t.Fatal("ingest off with trigger on accepted")
+	}
+}
