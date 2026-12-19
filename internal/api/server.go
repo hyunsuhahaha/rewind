@@ -147,6 +147,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/incidents/{id}/verify", s.verify)
 	mux.HandleFunc("POST /api/incidents/{id}/reanalyze", s.reanalyze)
 	mux.HandleFunc("GET /api/incidents/{id}/export", s.export)
+	mux.HandleFunc("GET /api/incidents/{id}/traces", s.incidentTraces)
+	// trace join (feature trace_ingest) and feature flags (OFREP, read-only)
+	mux.HandleFunc("POST /v1/traces", s.otlpTraces)
+	mux.HandleFunc("GET /api/traces", s.traces)
+	mux.HandleFunc("GET /api/traces/{trace}", s.traces)
+	mux.HandleFunc("POST /ofrep/v1/evaluate/flags", s.ofrepFlags)
+	mux.HandleFunc("POST /ofrep/v1/evaluate/flags/{key}", s.ofrepFlag)
 	if s.Registry != nil {
 		mux.Handle("GET /metrics", promhttp.HandlerFor(s.Registry, promhttp.HandlerOpts{}))
 	}

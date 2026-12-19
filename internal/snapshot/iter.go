@@ -30,8 +30,16 @@ type Iter struct {
 	noSetns bool // setns(2) returned EPERM (no CAP_SYS_ADMIN): use procfs for every other netns
 	// HostNetNSOnly: skip the other namespaces (comparison runs)
 	HostNetNSOnly bool
-	NSCost  NetNSCost
+	NSCost        NetNSCost
+	// threads of the last process table: kernel tgid -> namespaced tid ->
+	// kernel tid (only processes in another pid namespace). Apps report
+	// their own ids (OTel process.pid, thread.id); kernel events carry these.
+	nsTIDs map[uint32]map[uint32]uint32
 }
+
+// ThreadIDs: the namespaced-tid map of the last Processes call. Not copied:
+// each call builds a new map, so a returned one is never written again.
+func (it *Iter) ThreadIDs() map[uint32]map[uint32]uint32 { return it.nsTIDs }
 
 // LoadIter loads and attaches both iterators. Requires kernel BTF and
 // CAP_BPF + CAP_PERFMON (or root); iter/tcp needs Linux >= 5.9.
@@ -112,10 +120,19 @@ func (it *Iter) Processes() ([]Process, Cost, error) {
 	}
 	idx := make(map[uint32]int, len(b)/taskRecSize/2)
 	procs := make([]Process, 0, len(b)/taskRecSize/2)
+	nsTIDs := map[uint32]map[uint32]uint32{}
 	for off := 0; off+taskRecSize <= len(b); off += taskRecSize {
 		r := b[off : off+taskRecSize]
 		tid, tgid := le.Uint32(r[0:]), le.Uint32(r[4:])
 		nsTgid := le.Uint32(r[92:])
+		if nsTgid != tgid {
+			m := nsTIDs[tgid]
+			if m == nil {
+				m = map[uint32]uint32{}
+				nsTIDs[tgid] = m
+			}
+			m[le.Uint32(r[88:])] = tid
+		}
 		state, exitState := le.Uint32(r[12:]), le.Uint32(r[16:])
 		i, ok := idx[tgid]
 		if !ok {
@@ -148,6 +165,7 @@ func (it *Iter) Processes() ([]Process, Cost, error) {
 		}
 	}
 	it.nsRefs = NetNamespaces(procs)
+	it.nsTIDs = nsTIDs
 	// parent in the agent's pid namespace (0 if the parent is outside it)
 	for i := range procs {
 		if j, ok := idx[procs[i].HostPPID]; ok {

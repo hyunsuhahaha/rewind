@@ -41,7 +41,34 @@ type Controls struct {
 	// incident's culprit.
 	FocusTgid   uint32 `json:"focus_tgid,omitempty"`
 	FocusCgroup uint64 `json:"focus_cgroup,omitempty"`
+	// Features: optional subsystems switched on and off at runtime, like
+	// feature flags (also readable through OFREP, /ofrep/v1). See FeatureDefs.
+	Features map[string]bool `json:"features"`
+	// TraceTriggerMs: with trace_trigger on, a span at least this long
+	// freezes the node's evidence
+	TraceTriggerMs int `json:"trace_trigger_ms"`
 }
+
+// FeatureDef describes one runtime feature flag.
+type FeatureDef struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Default     bool   `json:"default"`
+	Requires    string `json:"requires,omitempty"`
+}
+
+// FeatureDefs: every flag is off by default; an unused feature costs nothing.
+var FeatureDefs = []FeatureDef{
+	{Name: FeatureTraceIngest, Description: "accept OpenTelemetry spans (OTLP/HTTP JSON at /v1/traces), hold them for the event retention, join them with kernel evidence (/api/traces, traces.json in bundles)"},
+	{Name: FeatureTraceTrigger, Requires: FeatureTraceIngest, Description: "a span at least trace_trigger_ms long freezes the node's evidence (incident note names the trace)"},
+}
+
+const (
+	FeatureTraceIngest  = "trace_ingest"
+	FeatureTraceTrigger = "trace_trigger"
+)
+
+const defaultTraceTriggerMs = 1000
 
 var componentModes = []string{"off", "keyframe", "trigger"}
 
@@ -50,6 +77,7 @@ func (c Controls) clone() Controls {
 	n.Sources = cloneMap(c.Sources)
 	n.Triggers = cloneMap(c.Triggers)
 	n.Components = cloneMap(c.Components)
+	n.Features = cloneMap(c.Features)
 	return n
 }
 
@@ -63,17 +91,19 @@ func cloneMap[V any](m map[string]V) map[string]V {
 
 // ControlPatch is a partial update: only the fields present are changed.
 type ControlPatch struct {
-	BaseVersion   uint64            `json:"base_version"` // optimistic concurrency: must match the current version
-	Actor         string            `json:"actor"`
-	Reason        string            `json:"reason"`
-	Sources       map[string]bool   `json:"sources,omitempty"`
-	AutoTrigger   *bool             `json:"auto_trigger,omitempty"`
-	Triggers      map[string]bool   `json:"triggers,omitempty"`
-	Keyframes     *bool             `json:"keyframes,omitempty"`
-	KeyframeEvery *int              `json:"keyframe_every_s,omitempty"`
-	Components    map[string]string `json:"components,omitempty"`
-	FocusTgid     *uint32           `json:"focus_tgid,omitempty"`   // 0 clears
-	FocusCgroup   *uint64           `json:"focus_cgroup,omitempty"` // 0 clears
+	BaseVersion    uint64            `json:"base_version"` // optimistic concurrency: must match the current version
+	Actor          string            `json:"actor"`
+	Reason         string            `json:"reason"`
+	Sources        map[string]bool   `json:"sources,omitempty"`
+	AutoTrigger    *bool             `json:"auto_trigger,omitempty"`
+	Triggers       map[string]bool   `json:"triggers,omitempty"`
+	Keyframes      *bool             `json:"keyframes,omitempty"`
+	KeyframeEvery  *int              `json:"keyframe_every_s,omitempty"`
+	Components     map[string]string `json:"components,omitempty"`
+	FocusTgid      *uint32           `json:"focus_tgid,omitempty"`   // 0 clears
+	FocusCgroup    *uint64           `json:"focus_cgroup,omitempty"` // 0 clears
+	Features       map[string]bool   `json:"features,omitempty"`
+	TraceTriggerMs *int              `json:"trace_trigger_ms,omitempty"`
 }
 
 // ControlChange is one audit-log entry.
@@ -154,6 +184,28 @@ func (c Controls) apply(p ControlPatch) (Controls, []string, []string, error) {
 	if p.FocusCgroup != nil && *p.FocusCgroup != n.FocusCgroup {
 		diff = append(diff, fmt.Sprintf("focus_cgroup: %d → %d", n.FocusCgroup, *p.FocusCgroup))
 		n.FocusCgroup = *p.FocusCgroup
+	}
+	for k, v := range p.Features {
+		old, ok := n.Features[k]
+		if !ok {
+			return c, nil, nil, fmt.Errorf("unknown feature %q", k)
+		}
+		if old != v {
+			n.Features[k] = v
+			diff = append(diff, fmt.Sprintf("feature %s: %v → %v", k, old, v))
+		}
+	}
+	for _, f := range FeatureDefs {
+		if f.Requires != "" && n.Features[f.Name] && !n.Features[f.Requires] {
+			return c, nil, nil, fmt.Errorf("feature %s requires %s", f.Name, f.Requires)
+		}
+	}
+	if p.TraceTriggerMs != nil && *p.TraceTriggerMs != n.TraceTriggerMs {
+		if *p.TraceTriggerMs < 10 || *p.TraceTriggerMs > 600_000 {
+			return c, nil, nil, errors.New("trace_trigger_ms must be 10 .. 600000")
+		}
+		diff = append(diff, fmt.Sprintf("trace_trigger_ms: %d → %d", n.TraceTriggerMs, *p.TraceTriggerMs))
+		n.TraceTriggerMs = *p.TraceTriggerMs
 	}
 	sort.Strings(diff)
 	if len(diff) == 0 {
@@ -312,7 +364,14 @@ func (r *Recorder) initControls() {
 	r.ctlLog = &controlLog{dir: r.cfg.Limits.Dir}
 	r.comps = map[string]snapshot.Component{}
 	c := Controls{Sources: map[string]bool{}, Triggers: map[string]bool{}, Components: map[string]string{},
-		AutoTrigger: !r.cfg.DisableTriggers, Keyframes: r.kfStore != nil, KeyframeEvery: max(r.cfg.Keyframes.EveryNormal, 0)}
+		AutoTrigger: !r.cfg.DisableTriggers, Keyframes: r.kfStore != nil, KeyframeEvery: max(r.cfg.Keyframes.EveryNormal, 0),
+		Features: map[string]bool{}, TraceTriggerMs: defaultTraceTriggerMs}
+	for _, f := range FeatureDefs {
+		c.Features[f.Name] = f.Default || slices.Contains(r.cfg.Features, f.Name)
+	}
+	if r.cfg.TraceTriggerMs > 0 {
+		c.TraceTriggerMs = r.cfg.TraceTriggerMs
+	}
 	for _, s := range kbpf.SrcNames {
 		c.Sources[s] = slices.Contains(r.cfg.Policy.EnabledSources, s)
 	}
@@ -355,6 +414,19 @@ func (r *Recorder) initControls() {
 			c.KeyframeEvery = saved.KeyframeEvery
 		}
 		c.Keyframes = saved.Keyframes && r.kfStore != nil
+		for k := range c.Features {
+			if v, ok := saved.Features[k]; ok {
+				c.Features[k] = v
+			}
+		}
+		if saved.TraceTriggerMs >= 10 {
+			c.TraceTriggerMs = saved.TraceTriggerMs
+		}
+		for _, f := range FeatureDefs { // a saved state from a build with other rules
+			if f.Requires != "" && !c.Features[f.Requires] {
+				c.Features[f.Name] = false
+			}
+		}
 		// focus is deliberately not restored (see Controls.FocusTgid)
 		r.log.Info("restored operator controls", "version", c.Version, "file", filepath.Join(r.ctlLog.dir, "control-state.json"))
 	}
@@ -416,6 +488,7 @@ func (r *Recorder) effect(c Controls) error {
 	r.kfOn = c.Keyframes
 	r.compModes = cloneMap(c.Components)
 	r.kfMu.Unlock()
+	r.applyFeatures(c)
 	r.ctl = c
 	return nil
 }

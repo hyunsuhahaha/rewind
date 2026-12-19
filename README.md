@@ -104,6 +104,29 @@ REWIND의 접근:
 
 이 설계의 배경 조사(LTTng·Perfetto·JFR·kdump처럼 "기록은 지금, 해석은 나중에" 하는 도구들, 관측 시스템 때문에 장애가 커진 Cloudflare·OpenAI 사례)는 [선행연구 스터디](docs/research/poc-prior-art.md)에 있습니다.
 
+## 느린 요청 하나에 커널 원인 붙이기 (트레이스 결합, PoC)
+
+OpenTelemetry 트레이스는 "이 요청이 2초 걸렸다"까지만 압니다. 그 2초 동안 CPU를 기다렸는지 디스크를 기다렸는지는 커널만 압니다. REWIND는 반대로 커널 대기는 기록하지만 그게 어느 요청이었는지는 모릅니다.
+
+그래서 둘을 붙였습니다. 앱(OTel SDK·Collector)이 스팬을 REWIND 에이전트의 `/v1/traces`로 보내면, 에이전트가 스팬마다 그 요청을 처리한 스레드가 겪은 run-queue 대기와 블록 I/O 대기를 붙여 줍니다. 장애로 증거를 얼릴 때는 그 구간의 스팬도 같이 얼리고, 느린 스팬 자체가 증거를 얼리는 트리거가 될 수도 있습니다.
+
+모두 기능 플래그로 켜고 끕니다(`--features trace_ingest,trace_trigger`, 실행 중엔 `PATCH /api/control`). 끄면 수신기가 404를 돌려주고 들고 있던 스팬을 비웁니다. 플래그 상태는 OpenFeature의 원격 평가 프로토콜(OFREP)로도 읽을 수 있습니다.
+
+**실측 (실험 Q)**: 데모 앱에 CPU·디스크 장애를 넣고, 앱이 커널 계정(schedstat)에서 직접 잰 요청별 대기를 정답으로 놓고 비교했습니다.
+
+| | 스레드 단위 결합 | 프로세스 단위 결합 |
+|---|---|---|
+| CPU 장애: 실제 CPU 대기 중 찾은 비율 | 80% | 100% |
+| CPU 장애: 붙인 대기 중 다른 요청 것 | **0%** | 79% |
+| 원인을 말했을 때 맞은 비율 (CPU / 디스크 장애) | **76% / 99%** | 41% / 100% |
+| 느린 요청 중 원인을 말한 비율 | 40~46% | 81% |
+
+원인을 말하면 거의 맞지만, 느린 요청의 절반 정도는 아직 `none`입니다. 평소 비용을 줄이려고 짧은 대기(run-queue 5 ms, 블록 I/O 10 ms 미만)는 표본만 남기고, fsync 시간의 대부분은 요청 스레드가 아니라 저널 스레드(jbd2)가 낸 I/O를 기다리는 시간이기 때문입니다. 스팬에 `thread.id`가 없으면 같은 프로세스의 대기를 다 붙이게 되어 오귀속이 79%로 뜁니다. 비용은 초당 약 950 스팬에서 에이전트 CPU +0.07%p, 메모리 +5 MB였습니다.
+
+만들다가 발견한 것: 앱이 보고하는 pid(컨테이너·WSL 안의 번호)와 커널 이벤트의 pid가 달라서 처음엔 하나도 결합되지 않았습니다. 상태 키프레임의 프로세스 표로 pid와 스레드 id를 커널 번호로 바꿔서 해결했습니다.
+
+자세한 관측 조건, 지표 정의, 한계: [docs/trace-join.md](docs/trace-join.md) · 원자료 [`results/q_trace_join/`](results/q_trace_join/) · 스크립트 [`experiments/q_trace_join.sh`](experiments/q_trace_join.sh), [`q_overhead.sh`](experiments/q_overhead.sh)
+
 ## 측정 결과
 
 측정 환경: WSL2(커널 6.6, 12 vCPU), 반복 측정 중앙값. 원본 데이터 `results/`, 재현 스크립트 `experiments/`.
@@ -205,7 +228,7 @@ curl -XPOST 127.0.0.1:9090/api/trigger -H 'Content-Type: application/json' -d '{
 ./bin/rewind console --agent node-a=http://10.0.0.11:9090,/etc/rewind/a.token
 ```
 
-주요 플래그: `--retention 120s --capture 30s --pre-mb 32 --post-mb 32 --keyframe-every 2 --max-total-mb 1024 --control-token-file --seal --seal-mode auto --seal-hold-max 120s --materialize-quiet 60s`. 기본 정책 확인: `rewind agent --print-policy`
+주요 플래그: `--retention 120s --capture 30s --pre-mb 32 --post-mb 32 --keyframe-every 2 --max-total-mb 1024 --control-token-file --seal --seal-mode auto --seal-hold-max 120s --materialize-quiet 60s --features trace_ingest,trace_trigger --trace-trigger-ms 1000`. 기본 정책 확인: `rewind agent --print-policy`
 
 ## 문서
 
@@ -215,6 +238,7 @@ curl -XPOST 127.0.0.1:9090/api/trigger -H 'Content-Type: application/json' -d '{
 | [state-snapshot.md](docs/state-snapshot.md) | 상태 키프레임·컴포넌트 설계, 결정마다 원본 벤치마크와 기각한 대안 |
 | [raw-seal.md](docs/raw-seal.md) | 장애 시점엔 원시 봉인, 번들 생성·분석은 나중에: 형식, 동등성, 비용 측정 |
 | [dynamic-seal.md](docs/dynamic-seal.md) | 측정된 압력으로 봉인 방식 선택: 디스크 포화 중엔 메모리 보관(디스크 쓰기 0), 메모리 압박엔 즉시 봉인 |
+| [trace-join.md](docs/trace-join.md) | OTel 스팬 × 커널 대기 결합 PoC, 기능 플래그, 실험 Q |
 | [research/poc-prior-art.md](docs/research/poc-prior-art.md) | PoC 선행연구 스터디: 가치 기반 보존·예측 압축, 자원 직교 관측, 트레이스×커널 증거 결합 (원 노트: `docs/research/notes/`) |
 | [console.md](docs/console.md) | 런타임 컨트롤, 플릿 콘솔, 보안 검토 |
 | [optimization.md](docs/optimization.md) | 관찰자 효과 감사와 스케줄러 hook 최적화 (전/후) |
@@ -234,6 +258,9 @@ curl -XPOST 127.0.0.1:9090/api/trigger -H 'Content-Type: application/json' -d '{
 | `GET /api/incidents/{id}/state?at=<mono ns>` | 해당 시점의 소켓·프로세스 테이블 재구성 |
 | `GET /api/incidents/{id}/verify`, `/export` | 번들 검증, tar.gz |
 | `GET·PATCH /api/control`, `GET /api/control/history` | 런타임 컨트롤, 변경 이력 |
+| `POST /v1/traces` | OTLP/HTTP JSON 스팬 수신 (`trace_ingest` 켤 때만, 아니면 404) |
+| `GET /api/traces`, `/api/traces/{trace}`, `/api/incidents/{id}/traces` | 최근 느린 스팬·트레이스별 커널 대기, 번들에 저장된 결합 결과 |
+| `POST /ofrep/v1/evaluate/flags[/{key}]` | 기능 플래그 상태 (OpenFeature OFREP, 읽기 전용) |
 | `GET /metrics` | Prometheus (`rewind_*`) |
 | `GET /readyz`, `/livez` | 준비: 제어 루프와 키프레임 수집이 최근에 성공(키프레임 off면 ready + 사유). 생존: 제어 루프가 60 s 안에 돎 |
 

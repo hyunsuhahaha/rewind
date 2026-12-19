@@ -17,6 +17,7 @@ import (
 	"rewind/internal/rolling"
 	"rewind/internal/sampler"
 	"rewind/internal/snapshot"
+	"rewind/internal/tracejoin"
 	"rewind/internal/trigger"
 )
 
@@ -89,6 +90,13 @@ func sealInput(t *testing.T) Input {
 	}
 	in.FrozenKeyframes = store.FreezeWindow(base-10e9, 2e12)
 	in.KeyframeDelta = true
+	// spans (trace_ingest): pid 100 is a sched-event pid above; wall of mono base is the clock pair
+	w0 := time.Unix(1_800_000_000, 123456789).UnixNano()
+	in.Spans = []tracejoin.Span{
+		{TraceID: "0af7651916cd43dd8448eb211c80319c", SpanID: "b7ad6b7169203331", Name: "GET /pay", PID: 100, StartNs: w0 + 100e6, EndNs: w0 + 400e6},
+		{TraceID: "0af7651916cd43dd8448eb211c80319c", SpanID: "00f067aa0ba902b7", Name: "other host", PID: 100, Host: "elsewhere", StartNs: w0, EndNs: w0 + 1e9},
+	}
+	in.Host = "node-a"
 	in.Policy = testPolicy{Zeta: 3, Alpha: "a", Mid: map[string]uint64{"b": 2, "a": 1}}
 	in.CaptureStats = map[string]any{"z": 1, "a": []int{1, 2}}
 	in.Loss = Loss{KernelLost: map[string]uint64{"sched": 0}, KernelFiltered: map[string]uint64{}, Notes: []string{"n"}}
@@ -147,6 +155,13 @@ func TestSealMaterializeIdenticalToWrite(t *testing.T) {
 		}
 		if !Verify(dir).OK {
 			t.Fatalf("materialised bundle failed verification: %+v", Verify(dir))
+		}
+		var tr Traces
+		if err := ReadJSON(filepath.Join(dir, "traces.json"), &tr); err != nil {
+			t.Fatalf("traces.json: %v", err)
+		}
+		if len(tr.Spans) != 2 || tr.Spans[0].Kernel.Precision != "process" || tr.Spans[0].Kernel.CPUWaitNs <= 0 || tr.Spans[1].Kernel.Precision != "none" {
+			t.Fatalf("joined spans after seal: %+v", tr.Spans)
 		}
 		if _, err := os.Stat(p); !os.IsNotExist(err) {
 			t.Fatal("seal not removed after materialisation")
