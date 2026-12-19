@@ -100,6 +100,8 @@ type StoreStats struct {
 	Dropped  uint64 `json:"dropped"`
 	// TracedPIDs: processes whose waits the kernel keeps in full (trace_waits)
 	TracedPIDs []uint32 `json:"traced_pids,omitempty"`
+	// WaitRings: the kernel's per-thread wait rings (trace_waits, ring mode)
+	WaitRings *RingStats `json:"wait_rings,omitempty"`
 }
 
 func (s *Store) Stats() StoreStats {

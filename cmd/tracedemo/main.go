@@ -86,6 +86,10 @@ func main() {
 	computeMs := flag.Int("compute-ms", 3, "CPU per compute request")
 	fsyncKB := flag.Int("fsync-kb", 16, "bytes written before each fsync")
 	dir := flag.String("dir", os.TempDir(), "directory for the fsync file")
+	exportEvery := flag.Duration("export-every", time.Second, "span batch interval (OTel BatchSpanProcessor default: 5s)")
+	sleeps := flag.Int("sleeps", 0, "compute requests: split the CPU work with this many short sleeps (each wake-up is a run-queue wait under contention)")
+	sleepUs := flag.Int("sleep-us", 100, "length of each -sleeps sleep")
+	fsyncN := flag.Int("fsync-n", 1, "fsync requests: write+fsync this many times (each fsync is one or more I/O sleeps)")
 	lock := flag.Bool("lock-thread", true, "lock each worker to an OS thread (thread.id identifies the request)")
 	emitTID := flag.Bool("emit-tid", true, "put thread.id on spans (false: REWIND joins per process)")
 	truthPath := flag.String("truth", "", "ground-truth JSONL output")
@@ -131,13 +135,20 @@ func main() {
 				t.StartNs = time.Now().UnixNano()
 				switch kind {
 				case "compute":
-					spin(time.Duration(*computeMs) * time.Millisecond)
+					d := time.Duration(*computeMs) * time.Millisecond
+					spin(d / time.Duration(*sleeps+1))
+					for i := 0; i < *sleeps; i++ {
+						time.Sleep(time.Duration(*sleepUs) * time.Microsecond)
+						spin(d / time.Duration(*sleeps+1))
+					}
 				case "fsync":
-					_, _ = f.WriteAt(data, 0)
-					r0, s := runDelay(), time.Now()
-					_ = f.Sync()
-					t.FsyncNs = time.Since(s).Nanoseconds()
-					t.FsyncRunDelayNs = runDelay() - r0
+					for i := 0; i < max(*fsyncN, 1); i++ {
+						_, _ = f.WriteAt(data, 0)
+						r0, s := runDelay(), time.Now()
+						_ = f.Sync()
+						t.FsyncNs += time.Since(s).Nanoseconds()
+						t.FsyncRunDelayNs += runDelay() - r0
+					}
 				}
 				t.EndNs = time.Now().UnixNano()
 				t.RunDelayNs = runDelay() - rd0
@@ -191,7 +202,7 @@ func main() {
 	stop := make(chan struct{})
 	exported := make(chan struct{})
 	go func() { // batch exporter: every second, like the SDK's BatchSpanProcessor (default 5 s)
-		t := time.NewTicker(time.Second)
+		t := time.NewTicker(*exportEvery)
 		defer t.Stop()
 		for {
 			select {
