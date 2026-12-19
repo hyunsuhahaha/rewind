@@ -302,3 +302,18 @@ func TestSealLowDiskSkips(t *testing.T) {
 		t.Fatalf("want ErrLowDisk, got %v", err)
 	}
 }
+
+func TestSealDecisionReachesManifest(t *testing.T) {
+	l := lim(t)
+	p, _, err := Seal(l, sealInput(t), SealOptions{Compress: true, Mode: "compress", Reason: "disk saturated; deadline", HeldSeconds: 12.5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, m, err := Materialize(l, p, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Seal == nil || m.Seal.Mode != "compress" || m.Seal.Reason != "disk saturated; deadline" || m.Seal.HeldSeconds != 12.5 || !m.Seal.Compressed {
+		t.Fatalf("seal decision lost: %+v", m.Seal)
+	}
+}

@@ -98,10 +98,18 @@ func agent(args []string, log *slog.Logger) int {
 	kfDelta := fs.Bool("keyframe-delta", true, "store keyframes in bundles as row-level deltas")
 	kfMemDelta := fs.Bool("keyframe-mem-delta", true, "hold keyframe history in memory as row-level deltas")
 	seal := fs.Bool("seal", true, "persist incidents as raw seals (no decoding on the node at incident time) and materialise bundles later")
-	sealCompress := fs.Bool("seal-compress", false, "DEFLATE the raw seal (fewer bytes, more CPU at incident time)")
+	sealMode := fs.String("seal-mode", "auto", "how to seal: auto (per incident from measured pressure: hold in memory while the disk is saturated, raw otherwise) | raw | compress")
+	sealHold := fs.Duration("seal-hold-max", 120*time.Second, "auto mode: longest time evidence is held in memory while the disk is saturated (0 = never hold; compressed seal instead)")
+	sealCompress := fs.Bool("seal-compress", false, "same as --seal-mode=compress")
 	matQuiet := fs.Duration("materialize-quiet", 60*time.Second, "materialise pending seals after the recorder has been in Normal this long (0 = only when opened or via `rewind materialize`)")
 	matLow := fs.Bool("materialize-low-priority", true, "materialise in the background at nice 19 and the idle I/O class")
 	_ = fs.Parse(args)
+	switch *sealMode {
+	case capture.SealModeAuto, capture.SealModeRaw, capture.SealModeCompress:
+	default:
+		log.Error("--seal-mode must be auto, raw or compress", "got", *sealMode)
+		return 2
+	}
 
 	pol, err := capture.LoadPolicy(*policyPath)
 	if err != nil {
@@ -131,7 +139,8 @@ func agent(args []string, log *slog.Logger) int {
 		RingBufBytes: uint32(*ringMB) << 20, SchedBackend: *schedBackend, ContinuousDump: *dump, DisableTriggers: *noAuto,
 		Keyframes: capture.KeyframeConfig{Enabled: *kfOn && *dump == "", Method: *kfMethod, HostNetNSOnly: *kfHostNS, EveryNormal: *kfEvery, EveryCapture: *kfEveryCap,
 			MaxBytes: *kfMB << 20, Delta: *kfDelta, MemDelta: *kfMemDelta},
-		Seal: capture.SealConfig{Enabled: *seal && *dump == "", Compress: *sealCompress, MaterializeQuiet: *matQuiet, LowPriority: *matLow}}, log)
+		Seal: capture.SealConfig{Enabled: *seal && *dump == "", Mode: *sealMode, Compress: *sealCompress, HoldMax: *sealHold,
+			MaterializeQuiet: *matQuiet, LowPriority: *matLow}}, log)
 	if err != nil {
 		log.Error("start recorder", "err", err)
 		return 1

@@ -66,8 +66,15 @@ type Config struct {
 // SealConfig: persist incidents as raw seals (bundle.Seal) and materialise
 // them into bundles later, off the incident (docs/raw-seal.md).
 type SealConfig struct {
-	Enabled  bool
+	Enabled bool
+	// Mode: auto (chosen per incident from measured pressure, sealplan.go),
+	// raw or compress. Compress=true is the older spelling of compress.
+	Mode     string
 	Compress bool
+	// HoldMax: in auto mode, how long evidence may be held in memory while
+	// the disk is saturated (0 = never hold: compressed seal instead)
+	HoldMax    time.Duration
+	Thresholds SealThresholds // zero = DefaultSealThresholds()
 	// MaterializeQuiet: materialise pending seals in the background once the
 	// recorder has been in Normal this long. 0 = only on demand (the API
 	// materialises an incident when it is opened; `rewind materialize`).
@@ -107,6 +114,10 @@ type IncidentRecord struct {
 	Error          string  `json:"error,omitempty"`
 	CaptureSeconds float64 `json:"capture_seconds"`
 	PersistSeconds float64 `json:"persist_seconds"`
+	// dynamic seal decision (empty when sealing is off)
+	SealMode        string  `json:"seal_mode,omitempty"`
+	SealReason      string  `json:"seal_reason,omitempty"`
+	SealHeldSeconds float64 `json:"seal_held_seconds,omitempty"`
 	BundleBytes    int64   `json:"bundle_bytes"`
 	DetectLatencyS float64 `json:"detect_latency_s,omitempty"`
 }
@@ -136,7 +147,10 @@ type persistResult struct {
 	dur   time.Duration
 	bytes int64
 	// sealed: dir is a raw seal (bundle.Seal), not yet a bundle
-	sealed bool
+	sealed     bool
+	sealMode   string
+	sealReason string
+	sealHeld   time.Duration
 }
 
 type manualReq struct {
@@ -193,6 +207,10 @@ type Recorder struct {
 	normalSince   uint64
 	materializing atomic.Bool
 	materialized  atomic.Uint64
+	// sealNow is closed on shutdown: a seal held while the disk is
+	// saturated is written at once
+	sealNow     chan struct{}
+	sealNowOnce sync.Once
 
 	manualCh    chan manualReq
 	persistDone chan persistResult
@@ -244,7 +262,7 @@ func New(cfg Config, log *slog.Logger) (*Recorder, error) {
 		return nil, err
 	}
 	r := &Recorder{cfg: cfg, log: log, k: k, state: Normal, trigCounts: map[string]uint64{},
-		manualCh: make(chan manualReq), persistDone: make(chan persistResult, 1), attachFailed: map[string]string{}}
+		manualCh: make(chan manualReq), persistDone: make(chan persistResult, 1), sealNow: make(chan struct{}), attachFailed: map[string]string{}}
 	r.clock = event.NewClockMap(4096)
 	r.clock.Add(event.Observe())
 	r.buf = rolling.New(cfg.Rolling)
@@ -977,6 +995,19 @@ func (r *Recorder) endCapture(reason string) {
 	}
 	lim := r.cfg.Limits
 	sc := r.cfg.Seal
+	th := sc.Thresholds
+	if th == (SealThresholds{}) {
+		th = DefaultSealThresholds()
+	}
+	var plan sealPlan
+	if sc.Enabled {
+		mode := sc.Mode
+		if sc.Compress && (mode == "" || mode == SealModeAuto) {
+			mode = SealModeCompress
+		}
+		s, ok := r.smp.Last()
+		plan = planSeal(mode, sc.HoldMax, th, s, ok)
+	}
 	buf := r.buf
 	go func() {
 		time.Sleep(lateSettle)
@@ -986,8 +1017,18 @@ func (r *Recorder) endCapture(reason string) {
 		}
 		t0 := time.Now()
 		if sc.Enabled {
-			path, info, err := bundle.Seal(lim, in, bundle.SealOptions{Compress: sc.Compress})
-			r.persistDone <- persistResult{inc: inc, dir: path, err: err, dur: time.Since(t0), bytes: info.SealBytes, sealed: true}
+			mode, reason, held := plan.Mode, plan.Reason, time.Duration(0)
+			if mode == sealModeHold {
+				r.log.Info("seal held", "id", inc.id, "reason", reason, "max", sc.HoldMax)
+				var why string
+				mode, why, held = holdUntilCalm(th, sc.HoldMax, time.Second, r.smp.Last, r.sealNow)
+				reason += "; " + why
+			}
+			t0 = time.Now()
+			path, info, err := bundle.Seal(lim, in, bundle.SealOptions{Compress: mode == SealModeCompress,
+				Mode: mode, Reason: reason, HeldSeconds: held.Seconds()})
+			r.persistDone <- persistResult{inc: inc, dir: path, err: err, dur: time.Since(t0), bytes: info.SealBytes, sealed: true,
+				sealMode: mode, sealReason: reason, sealHeld: held}
 			return
 		}
 		dir, man, err := bundle.Write(lim, in, analyzeDir)
@@ -1006,6 +1047,7 @@ func (r *Recorder) finishPersist(pr persistResult) {
 	r.buf.Release(pr.inc.post)
 	rec := pr.inc.record
 	rec.PersistSeconds = pr.dur.Seconds()
+	rec.SealMode, rec.SealReason, rec.SealHeldSeconds = pr.sealMode, pr.sealReason, pr.sealHeld.Seconds()
 	rec.Dir = pr.dir
 	rec.BundleBytes = pr.bytes
 	r.lastPersistSec.Store(rec.PersistSeconds)
@@ -1061,6 +1103,7 @@ func (r *Recorder) appendLate(dir string, t trigger.Trigger) {
 }
 
 func (r *Recorder) shutdown() {
+	r.sealNowOnce.Do(func() { close(r.sealNow) })
 	r.mu.Lock()
 	capturing := r.state == Capturing
 	if capturing {

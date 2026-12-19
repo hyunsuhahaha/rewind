@@ -71,12 +71,21 @@ type SealInfo struct {
 	SealBytes      int64     `json:"seal_bytes"`
 	Compressed     bool      `json:"compressed"`
 	MaterializedAt time.Time `json:"materialized_at"`
+	// dynamic seal: the mode chosen for this incident, why, and how long the
+	// evidence was held in memory before it was written (disk saturated)
+	Mode        string  `json:"mode,omitempty"`
+	Reason      string  `json:"reason,omitempty"`
+	HeldSeconds float64 `json:"held_seconds,omitempty"`
 }
 
 // SealOptions: Compress trades CPU at incident time for fewer bytes on disk
 // (DEFLATE level 1 over the binary records; still no per-record decoding).
 type SealOptions struct {
 	Compress bool
+	// recorded in the seal and the bundle manifest (see SealInfo)
+	Mode        string
+	Reason      string
+	HeldSeconds float64
 }
 
 // sealMeta is everything in Input except the bulk sections.
@@ -100,6 +109,9 @@ type sealMeta struct {
 	RecordSize    int               `json:"record_size"`
 	Pre           snapMeta          `json:"pre"`
 	Post          snapMeta          `json:"post"`
+	Mode          string            `json:"mode,omitempty"`
+	Reason        string            `json:"reason,omitempty"`
+	HeldSeconds   float64           `json:"held_seconds,omitempty"`
 }
 
 type snapMeta struct {
@@ -196,12 +208,13 @@ func Seal(lim Limits, in Input, opt SealOptions) (path string, info SealInfo, er
 		return "", info, fmt.Errorf("%w (free=%d total=%d need~%d)", ErrLowDisk, free, total, need)
 	}
 
-	info = SealInfo{SealedAt: time.Now().UTC(), Compressed: opt.Compress}
+	info = SealInfo{SealedAt: time.Now().UTC(), Compressed: opt.Compress, Mode: opt.Mode, Reason: opt.Reason, HeldSeconds: opt.HeldSeconds}
 	meta := sealMeta{
 		ID: in.ID, SealedAt: info.SealedAt, DataOrigin: in.DataOrigin, Node: in.Node, AgentVersion: in.AgentVersion,
 		Trigger: in.Trigger, Related: in.Related, FreezeMono: in.FreezeMono, EndMono: in.EndMono, EndReason: in.EndReason,
 		Samples: in.Samples, Clock: in.Clock, Loss: in.Loss, KeyframeDelta: in.KeyframeDelta,
 		RecordSize: event.RecordSize, Pre: metaOf(in.Pre), Post: metaOf(in.Post),
+		Mode: opt.Mode, Reason: opt.Reason, HeldSeconds: opt.HeldSeconds,
 	}
 	if in.Pre != nil && in.Pre.RecordSize() > 0 {
 		meta.RecordSize = in.Pre.RecordSize()
@@ -391,6 +404,7 @@ func ReadSeal(path string) (Input, SealInfo, error) {
 	in.Samples, in.Clock, in.Loss, in.KeyframeDelta = meta.Samples, meta.Clock, meta.Loss, meta.KeyframeDelta
 	in.Policy, in.CaptureStats = meta.Policy, meta.CaptureStats
 	info.SealedAt, info.SealBytes, info.Compressed = meta.SealedAt, int64(len(raw)), flags&flagDeflate != 0
+	info.Mode, info.Reason, info.HeldSeconds = meta.Mode, meta.Reason, meta.HeldSeconds
 	in.Seal = &info
 	return in, info, nil
 }
