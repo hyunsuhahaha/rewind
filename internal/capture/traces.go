@@ -3,6 +3,7 @@ package capture
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"slices"
@@ -68,6 +69,7 @@ func (r *Recorder) syncTraced(spans []tracejoin.Span, now time.Time) {
 		if !on || now.Sub(t) > tracedIdle {
 			delete(r.tracedSeen, pid)
 			delete(r.tracedSince, pid)
+			delete(r.tidMemo, pid)
 			continue
 		}
 		set = append(set, pid)
@@ -229,11 +231,44 @@ func (r *Recorder) procTable() []tracejoin.Proc {
 	if p := r.kfTIDs.Load(); p != nil {
 		tids = *p
 	}
+	r.tracedMu.Lock()
+	defer r.tracedMu.Unlock()
 	out := make([]tracejoin.Proc, len(k.Processes))
 	for i, p := range k.Processes {
-		out[i] = tracejoin.Proc{NSPID: p.PID, HostPID: p.HostPID, Comm: p.Comm, Threads: tids[p.HostPID]}
+		th := tids[p.HostPID]
+		if m := r.tidMemo[p.HostPID]; len(m) > 0 {
+			all := make(map[uint32]uint32, len(m)+len(th))
+			maps.Copy(all, m)
+			maps.Copy(all, th) // the latest keyframe wins (tid reuse)
+			th = all
+		}
+		out[i] = tracejoin.Proc{NSPID: p.PID, HostPID: p.HostPID, Comm: p.Comm, Threads: th}
 	}
 	return out
+}
+
+// memoTIDs remembers the thread ids of traced processes from a keyframe.
+func (r *Recorder) memoTIDs(tids map[uint32]map[uint32]uint32) {
+	r.tracedMu.Lock()
+	defer r.tracedMu.Unlock()
+	for pid := range r.tracedSeen {
+		th := tids[pid]
+		if len(th) == 0 {
+			continue
+		}
+		if r.tidMemo == nil {
+			r.tidMemo = map[uint32]map[uint32]uint32{}
+		}
+		m := r.tidMemo[pid]
+		if m == nil {
+			m = map[uint32]uint32{}
+			r.tidMemo[pid] = m
+		}
+		if len(m) > 1<<16 { // a process that churns threads: start over
+			clear(m)
+		}
+		maps.Copy(m, th)
+	}
 }
 
 // sumWaits (trace_waits, ring mode) attaches to each span the waits its
@@ -307,7 +342,13 @@ func (r *Recorder) sumSpans(spans []tracejoin.Span, need map[uint32]bool, since 
 		}
 		from, to := wallToMono(sp.StartNs), wallToMono(sp.EndNs)
 		w := &tracejoin.Waits{}
-		if tid := sp.KernelTID(); sp.TID != 0 && tid != 0 {
+		if sp.TID != 0 {
+			tid := sp.KernelTID()
+			if tid == 0 {
+				// the app named a thread we cannot map to the kernel's: the
+				// whole process's waits would be many threads' worth
+				continue
+			}
 			w.Add(rings[tid], from, to) // no ring: the thread had no wait >= tracedMinNs
 		} else {
 			for _, t := range threads[pid] {

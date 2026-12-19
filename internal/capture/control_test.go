@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func baseControls() Controls {
@@ -106,5 +107,14 @@ func TestFeatureFlags(t *testing.T) {
 	n.Version = 3
 	if _, _, _, err := n.apply(p(map[string]bool{FeatureTraceIngest: false}, nil)); err == nil {
 		t.Fatal("ingest off with trigger on accepted")
+	}
+}
+
+func TestTIDMemo(t *testing.T) {
+	r := &Recorder{tracedSeen: map[uint32]time.Time{100: time.Now()}}
+	r.memoTIDs(map[uint32]map[uint32]uint32{100: {5: 500, 6: 600}, 200: {7: 700}})
+	r.memoTIDs(map[uint32]map[uint32]uint32{100: {6: 601}}) // thread 5 exited, 6 reused
+	if m := r.tidMemo[100]; m[5] != 500 || m[6] != 601 || r.tidMemo[200] != nil {
+		t.Fatalf("%v", r.tidMemo)
 	}
 }
