@@ -140,6 +140,8 @@ OpenTelemetry 트레이스는 "이 요청이 2초 걸렸다"까지만 압니다.
 
 CPU 장애에서도 저장소 방식은 원인 제시 100%, 정확도 99%였습니다. CPU 장애는 100 ms 넘는 요청이 있어야 트리거되기 때문에 트리거된 회차가 적어 표본이 작습니다. 원자료 [`results/q_trace_waits/`](results/q_trace_waits/), [`results/q_trace_ring/`](results/q_trace_ring/)
 
+저장소는 스레드당 최근 대기 1,024개만 담습니다. 일부러 대기를 많이 만들어(요청당 fsync 10~40번) 저장소가 약 2초치만 담게 하고 앱의 전송 간격을 늘려 보니, 간격이 1초면 잘리지 않았지만 5초(OTel SDK 기본값)면 스팬의 56~61%, 15초면 84~87%가 잘렸고, 잘린 스팬에는 실제 대기의 1~8%만 붙었습니다. 잘린 스팬은 `truncated`로 표시되고, 저장소가 담는 기간은 `/api/status`에서 볼 수 있습니다. 해결책(에이전트가 1초마다 저장소를 비워 오기)은 아직 구현하지 않았습니다. [실험 Q 4차](docs/trace-join.md#저장소가-잘리는-상황-실험-q-4차), 원자료 [`results/q_ring_trunc/`](results/q_ring_trunc/)
+
 만들다가 발견한 것: 앱이 보고하는 pid(컨테이너·WSL 안의 번호)와 커널 이벤트의 pid가 달라서 처음엔 하나도 결합되지 않았습니다. 상태 키프레임의 프로세스 표로 pid와 스레드 id를 커널 번호로 바꿔서 해결했습니다.
 
 자세한 관측 조건, 지표 정의, 한계: [docs/trace-join.md](docs/trace-join.md) · 원자료 [`results/q_trace_join/`](results/q_trace_join/) · 스크립트 [`experiments/q_trace_join.sh`](experiments/q_trace_join.sh), [`q_overhead.sh`](experiments/q_overhead.sh)

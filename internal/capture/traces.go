@@ -3,6 +3,7 @@ package capture
 import (
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"slices"
 	"sort"
@@ -189,6 +190,9 @@ func (r *Recorder) TraceStats() *tracejoin.StoreStats {
 	}
 	s := r.spans.Stats()
 	s.TracedPIDs = r.tracedPIDs()
+	if r.traceWaits.Load() && !r.cfg.TraceWaitsEvents {
+		s.WaitRings = r.ringStats()
+	}
 	return &s
 }
 
@@ -287,4 +291,31 @@ func (r *Recorder) sumWaits(spans []tracejoin.Span) {
 		}
 		sp.Waits = w
 	}
+}
+
+// ringStats reads every wait ring once (status calls: not on a hot path).
+func (r *Recorder) ringStats() *tracejoin.RingStats {
+	if r.k == nil {
+		return nil
+	}
+	now := event.MonoNow()
+	st := &tracejoin.RingStats{}
+	var hist []float64
+	_ = r.k.WaitRings(func(_ uint32, wr *kbpf.WaitRing) {
+		st.Threads++
+		if wr.Head <= kbpf.WringLen {
+			return
+		}
+		st.Full++
+		o := wr.W[wr.Head%kbpf.WringLen] // next to be overwritten = oldest
+		if o.EndNs != 0 && now > o.EndNs-uint64(o.LenNs) {
+			hist = append(hist, float64(now-(o.EndNs-uint64(o.LenNs)))/1e9)
+		}
+	})
+	if len(hist) > 0 {
+		slices.Sort(hist)
+		st.HistoryMinS = math.Round(hist[0]*100) / 100
+		st.HistoryMedianS = math.Round(hist[len(hist)/2]*100) / 100
+	}
+	return st
 }

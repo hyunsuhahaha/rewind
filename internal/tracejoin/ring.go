@@ -54,3 +54,15 @@ func (w *Waits) Add(r Ring, from, to uint64) {
 		}
 	}
 }
+
+// RingStats: how far back the per-thread wait rings reach. A span whose
+// start is older than its thread's history comes out truncated, so
+// HistoryMinS should stay above the apps' span export delay.
+type RingStats struct {
+	Threads int `json:"threads"`
+	// Full: rings that have wrapped (older waits overwritten)
+	Full int `json:"full"`
+	// history of the wrapped rings: now - start of the oldest kept wait
+	HistoryMinS    float64 `json:"history_min_s,omitempty"`
+	HistoryMedianS float64 `json:"history_median_s,omitempty"`
+}
