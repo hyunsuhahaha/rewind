@@ -237,7 +237,12 @@ type Recorder struct {
 	tracedSeen  map[uint32]time.Time // kernel tgid -> last span
 	tracedSince map[uint32]int64     // kernel tgid -> unix ns its waits are recorded from
 	waitStore   waitStore
-	tracedSet   []uint32 // pushed to the kernel
+	// tidMemo: traced process (kernel pid) -> its namespaced tid -> kernel
+	// tid, from every keyframe since it was traced. A span can arrive after
+	// its thread exited (the app's last batch); the latest keyframe no
+	// longer has that thread, the memo still does.
+	tidMemo   map[uint32]map[uint32]uint32
+	tracedSet []uint32 // pushed to the kernel
 
 	manualCh    chan manualReq
 	persistDone chan persistResult
@@ -421,6 +426,7 @@ func (r *Recorder) takeKeyframe(reason string) *snapshot.Keyframe {
 		r.kfNSCost.Store(&nc)
 		tids := r.kfIter.ThreadIDs()
 		r.kfTIDs.Store(&tids)
+		r.memoTIDs(tids)
 	}
 	r.collectComponents(k)
 	r.kfStore.Add(k)
