@@ -13,10 +13,13 @@
 #   tid     1     spans carry thread.id  -> join per thread
 #           0     no thread.id           -> join per process
 #
-# Must run as root (eBPF). usage: q_trace_join.sh REWIND TRACEDEMO OUTDIR [REPS] ["cpu disk"] ["1 0"]
+#   feats   base  trace_ingest,trace_trigger
+#           waits + trace_waits: the app's waits kept in full, I/O sleeps as io_sleep
+#
+# Must run as root (eBPF). usage: q_trace_join.sh REWIND TRACEDEMO OUTDIR [REPS] ["cpu disk"] ["1 0"] ["base"]
 set -uo pipefail
 BIN=${1:?rewind}; DEMO=${2:?tracedemo}; OUT=${3:?outdir}; REPS=${4:-3}
-FAULTS=${5:-"cpu disk"}; TIDS=${6:-"1 0"}
+FAULTS=${5:-"cpu disk"}; TIDS=${6:-"1 0"}; FEATS=${7:-base}
 WARM=${WARM:-20}; FAULT=${FAULT:-25}; TRIG_MS=${TRIG_MS:-100}; RATE=${RATE:-200}; WORKERS=${WORKERS:-8}
 PORT=9192; API=http://127.0.0.1:$PORT
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -32,13 +35,15 @@ fault_start() { # $1 scenario $2 dir; prints the pgid
   echo $!
 }
 
-run_one() { # fault tid rep
-  local fault=$1 tid=$2 rep=$3 d="$RUNROOT" name="$1-tid$2-$3"
+run_one() { # fault tid rep feats
+  local fault=$1 tid=$2 rep=$3 feats=$4 d="$RUNROOT" name="$1-tid$2-$3"
+  local flist=trace_ingest,trace_trigger
+  if [ "$feats" = waits ]; then flist=$flist,trace_waits; name="waits-$name"; fi
   rm -rf "$d"; sync; sleep 5 # previous run's writeback must not land in this baseline
   mkdir -p "$d/b" "$d/demo"
   "$BIN" agent --bundle-dir "$d/b" --listen 127.0.0.1:$PORT --capture 10s --cooldown 60s --no-auto-trigger \
     --materialize-quiet 10s --min-free-mb 100 --max-total-mb 4096 \
-    --features trace_ingest,trace_trigger --trace-trigger-ms "$TRIG_MS" > "$d/agent.log" 2>&1 &
+    --features "$flist" --trace-trigger-ms "$TRIG_MS" > "$d/agent.log" 2>&1 &
   local apid=$!
   for _ in $(seq 40); do curl -sf $API/api/status >/dev/null && break; sleep 0.5; done
   sleep 3
@@ -69,13 +74,13 @@ print(inc[0]['id'] if inc else '')" 2>/dev/null)
   mkdir -p "$OUT/$name"
   cp "$d/times.env" "$d/truth.jsonl" "$d/demo.out" "$d/agent.log" "$d/status.json" "$OUT/$name/" 2>/dev/null
   [ -s "$d/traces.json" ] && cp "$d/traces.json" "$d/verify.json" "$OUT/$name/"
-  python3 "$HERE/lib/q_eval.py" "$OUT/$name" "$fault" "$tid" "$rep" | tee -a "$OUT/results.jsonl"
+  python3 "$HERE/lib/q_eval.py" "$OUT/$name" "$fault" "$tid" "$rep" "$feats" | tee -a "$OUT/results.jsonl"
   rm -rf "$d"
 }
 
 for rep in $(seq "$REPS"); do
   for fault in $FAULTS; do
-    for tid in $TIDS; do run_one "$fault" "$tid" "$rep"; done
+    for tid in $TIDS; do for f in $FEATS; do run_one "$fault" "$tid" "$rep" "$f"; done; done
   done
 done
 echo "wrote $OUT/results.jsonl"

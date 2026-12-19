@@ -4,9 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
+	"sort"
 	"time"
 
 	"rewind/internal/event"
+	"rewind/internal/kbpf"
 	"rewind/internal/tracejoin"
 )
 
@@ -27,6 +30,63 @@ func (r *Recorder) applyFeatures(c Controls) {
 	r.traceOn.Store(on)
 	r.traceTrigOn.Store(on && c.Features[FeatureTraceTrigger])
 	r.traceTrigNs.Store(int64(c.TraceTriggerMs) * int64(time.Millisecond))
+	waits := on && c.Features[FeatureTraceWaits]
+	if r.traceWaits.Swap(waits) && !waits {
+		r.syncTraced(nil, time.Now()) // off: the kernel stops at once
+	}
+}
+
+const (
+	tracedIdle  = 60 * time.Second // a process that stopped sending spans is no longer traced
+	tracedMinNs = 50_000           // waits shorter than this are noise even for a traced request
+)
+
+// syncTraced records the kernel pids of spans just received and pushes the
+// set of traced processes to the kernel when it changed (new process, one
+// idle for tracedIdle, or trace_waits turned off).
+func (r *Recorder) syncTraced(spans []tracejoin.Span, now time.Time) {
+	r.tracedMu.Lock()
+	defer r.tracedMu.Unlock()
+	if r.tracedSeen == nil {
+		r.tracedSeen = map[uint32]time.Time{}
+	}
+	on := r.traceWaits.Load()
+	if on {
+		for i := range spans {
+			if pid := spans[i].KernelPID(); pid != 0 && (spans[i].Host == "" || r.hostname == "" || spans[i].Host == r.hostname) {
+				r.tracedSeen[pid] = now
+			}
+		}
+	}
+	var set []uint32
+	for pid, t := range r.tracedSeen {
+		if !on || now.Sub(t) > tracedIdle {
+			delete(r.tracedSeen, pid)
+			continue
+		}
+		set = append(set, pid)
+	}
+	slices.Sort(set)
+	if len(set) > kbpf.TracedMax { // keep the most recent senders
+		sort.Slice(set, func(a, b int) bool { return r.tracedSeen[set[a]].After(r.tracedSeen[set[b]]) })
+		set = set[:kbpf.TracedMax]
+		slices.Sort(set)
+	}
+	if slices.Equal(set, r.tracedSet) || r.k == nil {
+		return
+	}
+	if err := r.k.SetTraced(set, tracedMinNs); err != nil {
+		r.log.Warn("trace_waits: set traced processes", "err", err)
+		return
+	}
+	r.tracedSet = set
+	r.log.Info("trace_waits: traced processes", "pids", set)
+}
+
+func (r *Recorder) tracedPIDs() []uint32 {
+	r.tracedMu.Lock()
+	defer r.tracedMu.Unlock()
+	return slices.Clone(r.tracedSet)
 }
 
 // IngestResult tells the OTLP handler what happened to a batch.
@@ -44,6 +104,9 @@ func (r *Recorder) IngestSpans(spans []tracejoin.Span) (IngestResult, error) {
 		return IngestResult{}, ErrFeatureOff
 	}
 	tracejoin.ResolvePIDs(spans, r.procTable())
+	if r.traceWaits.Load() {
+		r.syncTraced(spans, time.Now())
+	}
 	r.spans.Add(spans)
 	res := IngestResult{Accepted: len(spans)}
 	if !r.traceTrigOn.Load() {
@@ -118,6 +181,7 @@ func (r *Recorder) TraceStats() *tracejoin.StoreStats {
 		return nil
 	}
 	s := r.spans.Stats()
+	s.TracedPIDs = r.tracedPIDs()
 	return &s
 }
 

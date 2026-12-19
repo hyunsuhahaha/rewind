@@ -224,6 +224,10 @@ type Recorder struct {
 	traceTrigOn atomic.Bool
 	traceTrigNs atomic.Int64
 	hostname    string
+	traceWaits  atomic.Bool
+	tracedMu    sync.Mutex
+	tracedSeen  map[uint32]time.Time // kernel tgid -> last span
+	tracedSet   []uint32             // pushed to the kernel
 
 	manualCh    chan manualReq
 	persistDone chan persistResult
@@ -566,6 +570,9 @@ func (r *Recorder) readLoop(rd *ringbuf.Reader) {
 
 func (r *Recorder) onTick(n int) {
 	r.lastTick.Store(event.MonoNow())
+	if n%5 == 0 && r.traceWaits.Load() {
+		r.syncTraced(nil, time.Now()) // expire processes that stopped sending spans
+	}
 	scan := r.state == Capturing || n%2 == 0
 	r.kfLast = nil
 	r.kfMu.Lock()

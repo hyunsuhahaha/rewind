@@ -61,11 +61,13 @@ type FeatureDef struct {
 var FeatureDefs = []FeatureDef{
 	{Name: FeatureTraceIngest, Description: "accept OpenTelemetry spans (OTLP/HTTP JSON at /v1/traces), hold them for the event retention, join them with kernel evidence (/api/traces, traces.json in bundles)"},
 	{Name: FeatureTraceTrigger, Requires: FeatureTraceIngest, Description: "a span at least trace_trigger_ms long freezes the node's evidence (incident note names the trace)"},
+	{Name: FeatureTraceWaits, Requires: FeatureTraceIngest, Description: "for processes that send spans (up to 64, dropped after 60 s without spans): the kernel emits every run-queue wait >= 50 us regardless of the policy thresholds, and their uninterruptible sleeps (I/O, journal commit) as io_sleep events, so short waits and I/O issued by others are joined too"},
 }
 
 const (
 	FeatureTraceIngest  = "trace_ingest"
 	FeatureTraceTrigger = "trace_trigger"
+	FeatureTraceWaits   = "trace_waits"
 )
 
 const defaultTraceTriggerMs = 1000

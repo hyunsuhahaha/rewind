@@ -98,6 +98,8 @@ type StoreStats struct {
 	Capacity int    `json:"capacity"`
 	Received uint64 `json:"received"`
 	Dropped  uint64 `json:"dropped"`
+	// TracedPIDs: processes whose waits the kernel keeps in full (trace_waits)
+	TracedPIDs []uint32 `json:"traced_pids,omitempty"`
 }
 
 func (s *Store) Stats() StoreStats {

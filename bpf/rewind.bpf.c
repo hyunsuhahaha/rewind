@@ -87,6 +87,23 @@ struct {
 	__type(value, struct sched_start);
 } sched_start SEC(".maps");
 
+/* Traced processes: tgid -> 1. Kept small (RW_TRACED_MAX) by the agent. */
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(max_entries, RW_TRACED_MAX);
+	__type(key, __u32);
+	__type(value, __u32);
+} traced SEC(".maps");
+
+/* Start of an uninterruptible sleep of a traced thread, by tid. Both
+ * scheduler backends use it: only traced threads ever get an entry. */
+struct {
+	__uint(type, BPF_MAP_TYPE_LRU_HASH);
+	__uint(max_entries, 4096);
+	__type(key, __u32);
+	__type(value, struct sched_start);
+} sleep_start SEC(".maps");
+
 struct rq_info {
 	__u64 issue_ts;
 	__u64 cgroup_id;
@@ -248,6 +265,67 @@ static __always_inline struct rw_event *reserve(int src)
 /* CPU run-queue latency                                               */
 /* ------------------------------------------------------------------ */
 
+#define TASK_UNINTERRUPTIBLE 0x2
+#define TASK_NOLOAD 0x400
+
+static __always_inline int is_traced(struct rw_config *c, struct task_struct *t)
+{
+	if (!c->traced_n)
+		return 0;
+	__u32 tgid = BPF_CORE_READ(t, tgid);
+	return bpf_map_lookup_elem(&traced, &tgid) != 0;
+}
+
+/* prev is leaving the CPU to sleep: remember when, if it is a traced thread
+ * in an uninterruptible sleep. Request latency spent here is invisible to
+ * the block events when someone else issued the I/O it waits for (jbd2
+ * committing the journal for an fsync, writeback by a kworker). */
+static __always_inline void sleep_begin(struct rw_config *c, struct task_struct *prev, long state)
+{
+	if (!c->traced_n || !(state & TASK_UNINTERRUPTIBLE) || (state & TASK_NOLOAD))
+		return;
+	if (!is_traced(c, prev))
+		return;
+	__u32 tid = BPF_CORE_READ(prev, pid);
+	struct sched_start v = { .ts = bpf_ktime_get_ns(),
+				 .kind = BPF_CORE_READ_BITFIELD_PROBED(prev, in_iowait) ? RW_SLEEP_IOWAIT : RW_SLEEP_DSTATE };
+	bpf_map_update_elem(&sleep_start, &tid, &v, BPF_ANY);
+}
+
+/* p is being woken: close its sleep, if one was open */
+static __always_inline void sleep_end(struct rw_config *c, struct task_struct *p)
+{
+	if (!c->traced_n)
+		return;
+	__u32 tid = BPF_CORE_READ(p, pid);
+	struct sched_start *st = bpf_map_lookup_elem(&sleep_start, &tid);
+	if (!st)
+		return;
+	__u64 now = bpf_ktime_get_ns();
+	__u64 start = st->ts;
+	__u32 kind = st->kind;
+	bpf_map_delete_elem(&sleep_start, &tid);
+	if (now < start || now - start > SCHED_ANOMALY_NS || now - start < c->traced_min_ns)
+		return;
+	stat_inc(RW_SRC_SCHED * RW_ST_PER_SRC + RW_ST_SEEN);
+	struct rw_event *e = reserve(RW_SRC_SCHED);
+	if (!e)
+		return;
+	e->ts_ns = now;
+	e->cgroup_id = task_cgroup_id(p);
+	e->task_start_ns = BPF_CORE_READ(p, group_leader, start_time);
+	e->type = RW_EV_IO_SLEEP;
+	e->cpu = bpf_get_smp_processor_id();
+	e->pid = BPF_CORE_READ(p, tgid);
+	e->tid = tid;
+	bpf_probe_read_kernel_str(e->comm, sizeof(e->comm), p->comm);
+	__builtin_memset(&e->tcp, 0, sizeof(e->tcp));
+	e->sched.delay_ns = now - start;
+	e->sched.kind = kind;
+	bpf_ringbuf_submit(e, 0);
+	stat_inc(RW_SRC_SCHED * RW_ST_PER_SRC + RW_ST_EMITTED);
+}
+
 static __always_inline void sched_enqueue(struct task_struct *p, __u32 kind)
 {
 	__u32 tid = BPF_CORE_READ(p, pid);
@@ -264,6 +342,7 @@ int BPF_PROG(rw_sched_wakeup, struct task_struct *p)
 	struct rw_config *c = cfg();
 	if (!enabled(c, RW_SRC_SCHED))
 		return 0;
+	sleep_end(c, p);
 	sched_enqueue(p, RW_SCHED_WAKEUP);
 	return 0;
 }
@@ -308,7 +387,10 @@ static __always_inline void sched_measured(struct rw_config *c, struct task_stru
 			return;
 		}
 	}
-	if (!should_emit(RW_SRC_SCHED, delta, c->sched_thresh_ns, c->sched_sample_n))
+	/* a traced process's waits are all kept (down to traced_min_ns): the
+	 * thresholds would turn most of a slow request's wait into "none" */
+	if (!(delta < c->sched_thresh_ns && delta >= c->traced_min_ns && is_traced(c, next)) &&
+	    !should_emit(RW_SRC_SCHED, delta, c->sched_thresh_ns, c->sched_sample_n))
 		return;
 
 	struct rw_event *e = reserve(RW_SRC_SCHED);
@@ -343,8 +425,11 @@ int BPF_PROG(rw_sched_switch, bool preempt, struct task_struct *prev, struct tas
 	/* prev is still runnable -> it goes back to the run queue and waits again.
 	 * A preempted task stays on the run queue even if it had already set a
 	 * sleeping state (set_current_state() before schedule()). */
-	if (preempt || task_state(prev) == TASK_RUNNING)
+	long pstate = task_state(prev);
+	if (preempt || pstate == TASK_RUNNING)
 		sched_enqueue(prev, RW_SCHED_PREEMPT);
+	else
+		sleep_begin(c, prev, pstate);
 
 	__u32 tid = BPF_CORE_READ(next, pid);
 	if (!tid)
@@ -380,6 +465,7 @@ int BPF_PROG(rw_sched_wakeup_t, struct task_struct *p)
 	struct rw_config *c = cfg();
 	if (!enabled(c, RW_SRC_SCHED))
 		return 0;
+	sleep_end(c, p);
 	sched_enqueue_tls(p, RW_SCHED_WAKEUP);
 	return 0;
 }
@@ -403,6 +489,8 @@ int BPF_PROG(rw_sched_switch_t, bool preempt, struct task_struct *prev, struct t
 
 	if (preempt || prev->__state == TASK_RUNNING)
 		sched_enqueue_tls(prev, RW_SCHED_PREEMPT);
+	else
+		sleep_begin(c, prev, prev->__state);
 
 	__u32 tid = next->pid;
 	if (!tid)

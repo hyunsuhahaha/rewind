@@ -7,6 +7,7 @@
 #   off      no feature: the receiver answers 404, spans are dropped
 #   ingest   trace_ingest: spans parsed, pid/tid mapped, kept in the ring
 #   trigger  trace_ingest,trace_trigger (threshold 600 s: checked, never fires)
+#   waits    trace_ingest,trace_waits: the app's waits kept in full by the kernel
 # Then, in the ingest condition, the flag is turned off and on again through
 # PATCH /api/control while the agent runs, and the receiver's answers, the
 # span ring and the audit history are recorded.
@@ -35,7 +36,7 @@ held() { curl -s $API/api/status | python3 -c 'import json,sys; t=json.load(sys.
 
 run_one() { # cond rep
   local cond=$1 rep=$2 feat=""
-  case $cond in ingest) feat="--features trace_ingest" ;; trigger) feat="--features trace_ingest,trace_trigger --trace-trigger-ms 600000" ;; esac
+  case $cond in ingest) feat="--features trace_ingest" ;; waits) feat="--features trace_ingest,trace_waits" ;; trigger) feat="--features trace_ingest,trace_trigger --trace-trigger-ms 600000" ;; esac
   rm -rf "$D"; mkdir -p "$D/b" "$D/demo"
   # shellcheck disable=SC2086
   "$BIN" agent --bundle-dir "$D/b" --listen 127.0.0.1:$PORT --no-auto-trigger $feat > "$D/agent.log" 2>&1 &
@@ -47,6 +48,8 @@ run_one() { # cond rep
   local t1; t1=$(ticks $apid)
   local rss; rss=$(awk '/VmRSS/{print $2}' /proc/$apid/status)
   local h; h=$(held)
+  local ev; ev=$(curl -s $API/api/status | python3 -c 'import json,sys; s=json.load(sys.stdin)["status"]; print(json.dumps({"events_received": s.get("userspace_events_received"), "queue_dropped": s.get("userspace_queue_dropped")}))')
+  echo "$ev" > "$D/kernel_sources.json"
   local tog="{}"
   if [ "$cond" = ingest ]; then
     local a b c d e f
@@ -63,9 +66,10 @@ d=json.loads(open(demo).read().strip().splitlines()[-1])
 cpu=(int(t1)-int(t0))/int(hz)
 print(json.dumps({"cond":cond,"rep":int(rep),"agent_cpu_s":round(cpu,2),"agent_cpu_pct":round(100*cpu/float(dur),2),
   "spans_sent":d["spans_sent"],"spans_per_s":round(d["spans_sent"]/float(dur)),"export_status":d["export_status"],
-  "rss_kb":int(rss),"spans_held":None if held=="null" else int(held),"toggle":json.loads(tog)}))
+  "rss_kb":int(rss),"spans_held":None if held=="null" else int(held),"toggle":json.loads(tog),
+  "kernel":json.load(open(demo.rsplit("/",1)[0]+"/kernel_sources.json"))}))
 PY
   rm -rf "$D"
 }
-for rep in $(seq "$REPS"); do for c in off ingest trigger; do run_one $c "$rep"; done; done
+for rep in $(seq "$REPS"); do for c in ${CONDS:-off ingest trigger waits}; do run_one $c "$rep"; done; done
 echo "wrote $OUT/results.jsonl"

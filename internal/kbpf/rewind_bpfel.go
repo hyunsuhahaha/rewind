@@ -33,6 +33,8 @@ type rewindRwConfig struct {
 	FocusTgid       uint32
 	TcpRetxSampleN  uint32
 	FocusCgroup     uint64
+	TracedN         uint32
+	TracedMinNs     uint32
 }
 
 type rewindRwHist struct{ Slots [32]uint64 }
@@ -108,7 +110,9 @@ type rewindMapSpecs struct {
 	RwCfg      *ebpf.MapSpec `ebpf:"rw_cfg"`
 	SchedStart *ebpf.MapSpec `ebpf:"sched_start"`
 	SchedTls   *ebpf.MapSpec `ebpf:"sched_tls"`
+	SleepStart *ebpf.MapSpec `ebpf:"sleep_start"`
 	Stats      *ebpf.MapSpec `ebpf:"stats"`
+	Traced     *ebpf.MapSpec `ebpf:"traced"`
 }
 
 // rewindObjects contains all objects after they have been loaded into the kernel.
@@ -136,7 +140,9 @@ type rewindMaps struct {
 	RwCfg      *ebpf.Map `ebpf:"rw_cfg"`
 	SchedStart *ebpf.Map `ebpf:"sched_start"`
 	SchedTls   *ebpf.Map `ebpf:"sched_tls"`
+	SleepStart *ebpf.Map `ebpf:"sleep_start"`
 	Stats      *ebpf.Map `ebpf:"stats"`
+	Traced     *ebpf.Map `ebpf:"traced"`
 }
 
 func (m *rewindMaps) Close() error {
@@ -147,6 +153,8 @@ func (m *rewindMaps) Close() error {
 		m.RwCfg,
 		m.SchedStart,
 		m.SchedTls,
+		m.SleepStart,
+		m.Traced,
 		m.Stats,
 	)
 }

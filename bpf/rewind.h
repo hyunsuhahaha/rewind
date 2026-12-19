@@ -16,6 +16,7 @@ enum rw_event_type {
 	RW_EV_BLOCK_LATENCY = 2,
 	RW_EV_TCP_RETRANS   = 3,
 	RW_EV_TCP_STATE     = 4,
+	RW_EV_IO_SLEEP      = 5, /* traced thread: uninterruptible sleep (sched payload: delay = sleep, kind = rw_sleep_kind) */
 };
 
 /* sources (index into enable mask + stats block) */
@@ -51,6 +52,13 @@ enum rw_sched_kind {
 	RW_SCHED_WAKEUP_NEW = 2,
 	RW_SCHED_PREEMPT    = 3, /* was running, preempted, re-queued while still runnable */
 };
+
+enum rw_sleep_kind {
+	RW_SLEEP_IOWAIT = 1, /* io_schedule(): waiting for I/O it (or someone) issued */
+	RW_SLEEP_DSTATE = 2, /* other uninterruptible sleep (journal commit, page lock, mutex in the kernel) */
+};
+
+#define RW_TRACED_MAX 64
 
 enum rw_block_issuer_src {
 	RW_ISSUER_INSERT = 1, /* task seen at block_rq_insert (closer to submitter) */
@@ -116,6 +124,11 @@ struct rw_config {
 	__u32 focus_tgid;       /* 0 = no focus; else only emit sched/block events of this tgid */
 	__u32 tcp_retx_sample_n; /* emit 1/N of retransmits (0/1 = all); raised by the overhead governor */
 	__u64 focus_cgroup;     /* 0 = no focus; else only emit events of this cgroup */
+	/* traced processes (requests come with OTel spans, see map `traced`):
+	 * their run-queue waits >= traced_min_ns are emitted regardless of the
+	 * thresholds, and their uninterruptible sleeps become RW_EV_IO_SLEEP. */
+	__u32 traced_n;         /* entries in `traced`; 0 skips every lookup */
+	__u32 traced_min_ns;
 };
 
 struct rw_hist {

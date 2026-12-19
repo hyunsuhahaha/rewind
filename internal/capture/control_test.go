@@ -78,7 +78,7 @@ func TestControlLogPersists(t *testing.T) {
 
 func TestFeatureFlags(t *testing.T) {
 	c := baseControls()
-	c.Features = map[string]bool{FeatureTraceIngest: false, FeatureTraceTrigger: false}
+	c.Features = map[string]bool{FeatureTraceIngest: false, FeatureTraceTrigger: false, FeatureTraceWaits: false}
 	c.TraceTriggerMs = 1000
 	p := func(f map[string]bool, ms *int) ControlPatch {
 		return ControlPatch{BaseVersion: 3, Actor: "op", Reason: "test", Features: f, TraceTriggerMs: ms}
@@ -98,6 +98,9 @@ func TestFeatureFlags(t *testing.T) {
 	}
 	if c.Features[FeatureTraceIngest] {
 		t.Fatal("apply mutated the original features")
+	}
+	if _, _, _, err := c.apply(p(map[string]bool{FeatureTraceWaits: true}, nil)); err == nil || !strings.Contains(err.Error(), "requires trace_ingest") {
+		t.Fatalf("waits without ingest: %v", err)
 	}
 	// turning ingest off while trigger stays on is refused
 	n.Version = 3
