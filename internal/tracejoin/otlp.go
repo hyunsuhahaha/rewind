@@ -41,6 +41,10 @@ type Span struct {
 	HostPID uint32 `json:"host_pid,omitempty"`
 	HostTID uint32 `json:"host_tid,omitempty"` // thread.id mapped the same way
 	PIDNote string `json:"pid_note,omitempty"`
+	// Waits: summed at ingest from the kernel's per-thread wait rings
+	// (trace_waits ring mode); Join then takes run-queue waits and sleeps
+	// from here instead of from events
+	Waits *Waits `json:"waits,omitempty"`
 }
 
 func (s Span) DurationNs() int64 { return s.EndNs - s.StartNs }

@@ -52,7 +52,7 @@ func (s Span) KernelPID() uint32 {
 
 // kernelTID: the tid kernel events carry for the span's thread.id, 0 if it
 // cannot be known (namespaced tid that the process table did not map).
-func (s Span) kernelTID() uint32 {
+func (s Span) KernelTID() uint32 {
 	switch {
 	case s.HostTID != 0:
 		return s.HostTID
@@ -95,8 +95,8 @@ func Join(spans []Span, host string, each func(func(event.Record)), wall func(mo
 		case pid == 0:
 			k.Precision, k.Note = "none", "no process.pid, or it could not be mapped to a kernel pid: "+sp.PIDNote
 			continue
-		case sp.TID != 0 && sp.kernelTID() != 0:
-			k.Precision, tids[i] = "thread", sp.kernelTID()
+		case sp.TID != 0 && sp.KernelTID() != 0:
+			k.Precision, tids[i] = "thread", sp.KernelTID()
 		case sp.TID != 0:
 			k.Precision, k.Note = "process", "thread.id is in the app's pid namespace and cannot be mapped to a kernel tid: joined per process"
 		default:
@@ -135,6 +135,9 @@ func Join(spans []Span, host string, each func(func(event.Record)), wall func(mo
 				if tids[j] != 0 && tids[j] != r.TID() {
 					continue
 				}
+				if sp.Waits != nil && r.Type() != event.TypeBlock {
+					continue // counted from the wait ring
+				}
 				ov := min(end, sp.EndNs) - max(start, sp.StartNs)
 				if ov <= 0 {
 					continue
@@ -155,6 +158,10 @@ func Join(spans []Span, host string, each func(func(event.Record)), wall func(mo
 	}
 	for i := range out {
 		k := &out[i].Kernel
+		if w := out[i].Waits; w != nil && k.Precision != "none" {
+			k.CPUWaitNs, k.SchedEvents = w.CPUWaitNs, w.RunQWaits
+			k.IOSleepNs, k.IOSleeps = w.IOSleepNs, w.IOSleeps
+		}
 		if k.Precision == "none" {
 			k.Dominant = "none"
 			continue

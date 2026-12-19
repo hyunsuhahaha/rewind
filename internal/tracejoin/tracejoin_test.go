@@ -137,10 +137,10 @@ func TestResolvePIDs(t *testing.T) {
 		{PID: 77},                                      // unknown
 	}
 	ResolvePIDs(spans, procs)
-	if spans[0].HostPID != 6834 || spans[0].HostTID != 6842 || spans[0].kernelTID() != 6842 {
+	if spans[0].HostPID != 6834 || spans[0].HostTID != 6842 || spans[0].KernelTID() != 6842 {
 		t.Fatalf("mapped: %+v", spans[0])
 	}
-	if spans[1].HostPID != 6834 || spans[1].kernelTID() != 0 {
+	if spans[1].HostPID != 6834 || spans[1].KernelTID() != 0 {
 		t.Fatalf("unmapped tid must not be used as a kernel tid: %+v", spans[1])
 	}
 	if spans[2].HostPID != 9001 || spans[2].HostTID != 9007 {
@@ -172,6 +172,33 @@ func TestJoinIOSleep(t *testing.T) {
 	}
 	k := Join(sp, "", Records(recs), wall)[0].Kernel
 	if k.IOSleepNs != int64(40*ms) || k.IOSleeps != 1 || k.IOWaitNs() != int64(40*ms) || k.Dominant != "block_io" || k.Explained != 0.84 {
+		t.Fatalf("%+v", k)
+	}
+}
+
+func TestRingWaits(t *testing.T) {
+	const ms = uint64(1e6)
+	r := Ring{Waits: []RingWait{
+		{EndMono: 95 * ms, LenNs: uint32(10 * ms), Kind: 1},  // 85..95: 5 ms inside [90,150]
+		{EndMono: 120 * ms, LenNs: uint32(20 * ms), Kind: 3}, // 100..120 sleep
+		{EndMono: 160 * ms, LenNs: uint32(5 * ms), Kind: 1},  // after the span
+	}}
+	var w Waits
+	w.Add(r, 90*ms, 150*ms)
+	if w.CPUWaitNs != int64(5*ms) || w.IOSleepNs != int64(20*ms) || w.RunQWaits != 1 || w.IOSleeps != 1 || w.Truncated || w.Threads != 1 {
+		t.Fatalf("%+v", w)
+	}
+	r.Full = true // the oldest kept wait starts after the span: earlier ones were overwritten
+	var w2 Waits
+	w2.Add(r, 80*ms, 150*ms)
+	if !w2.Truncated {
+		t.Fatal("truncation not flagged")
+	}
+	// Join takes ring waits instead of sched/io_sleep events, keeps block events
+	sp := []Span{{TraceID: "a", SpanID: "b", PID: 10, TID: 11, StartNs: int64(90 * ms), EndNs: int64(150 * ms), Waits: &w}}
+	recs := []event.Record{rec(event.TypeSched, 10, 11, 140*ms, 30*ms), rec(event.TypeBlock, 10, 11, 130*ms, 25*ms)}
+	k := Join(sp, "", Records(recs), func(m uint64) int64 { return int64(m) })[0].Kernel
+	if k.CPUWaitNs != int64(5*ms) || k.IOSleepNs != int64(20*ms) || k.BlockWaitNs != int64(25*ms) || k.IOWaitNs() != int64(25*ms) || k.Dominant != "block_io" {
 		t.Fatalf("%+v", k)
 	}
 }

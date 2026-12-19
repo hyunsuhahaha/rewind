@@ -14,7 +14,8 @@
 #           0     no thread.id           -> join per process
 #
 #   feats   base  trace_ingest,trace_trigger
-#           waits + trace_waits: the app's waits kept in full, I/O sleeps as io_sleep
+#           waits + trace_waits --trace-waits-mode events: every traced wait sent as an event
+#           ring  + trace_waits --trace-waits-mode ring: per-thread wait rings in the kernel
 #
 # Must run as root (eBPF). usage: q_trace_join.sh REWIND TRACEDEMO OUTDIR [REPS] ["cpu disk"] ["1 0"] ["base"]
 set -uo pipefail
@@ -37,13 +38,16 @@ fault_start() { # $1 scenario $2 dir; prints the pgid
 
 run_one() { # fault tid rep feats
   local fault=$1 tid=$2 rep=$3 feats=$4 d="$RUNROOT" name="$1-tid$2-$3"
-  local flist=trace_ingest,trace_trigger
-  if [ "$feats" = waits ]; then flist=$flist,trace_waits; name="waits-$name"; fi
+  local flist=trace_ingest,trace_trigger mode=""
+  case $feats in
+    waits) flist=$flist,trace_waits; mode="--trace-waits-mode events"; name="waits-$name" ;;
+    ring)  flist=$flist,trace_waits; mode="--trace-waits-mode ring"; name="ring-$name" ;;
+  esac
   rm -rf "$d"; sync; sleep 5 # previous run's writeback must not land in this baseline
   mkdir -p "$d/b" "$d/demo"
   "$BIN" agent --bundle-dir "$d/b" --listen 127.0.0.1:$PORT --capture 10s --cooldown 60s --no-auto-trigger \
     --materialize-quiet 10s --min-free-mb 100 --max-total-mb 4096 \
-    --features "$flist" --trace-trigger-ms "$TRIG_MS" > "$d/agent.log" 2>&1 &
+    --features "$flist" $mode --trace-trigger-ms "$TRIG_MS" > "$d/agent.log" 2>&1 &
   local apid=$!
   for _ in $(seq 40); do curl -sf $API/api/status >/dev/null && break; sleep 0.5; done
   sleep 3

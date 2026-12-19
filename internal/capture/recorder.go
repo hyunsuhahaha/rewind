@@ -68,6 +68,10 @@ type Config struct {
 	Features       []string
 	TraceTriggerMs int
 	TraceSpans     int // span buffer capacity (trace_ingest)
+	// TraceWaitsEvents: trace_waits sends every traced wait as an event
+	// (the first implementation) instead of keeping per-thread wait rings
+	// in the kernel that the agent reads when spans arrive
+	TraceWaitsEvents bool
 }
 
 // SealConfig: persist incidents as raw seals (bundle.Seal) and materialise
@@ -227,6 +231,7 @@ type Recorder struct {
 	traceWaits  atomic.Bool
 	tracedMu    sync.Mutex
 	tracedSeen  map[uint32]time.Time // kernel tgid -> last span
+	tracedSince map[uint32]int64     // kernel tgid -> unix ns its waits are recorded from
 	tracedSet   []uint32             // pushed to the kernel
 
 	manualCh    chan manualReq
