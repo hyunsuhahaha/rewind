@@ -332,11 +332,17 @@ static __always_inline void wring_add(__u32 tid, __u32 tgid, __u64 end, __u64 le
 	 * waits end one after another (woken, then run), so two CPUs writing
 	 * the same ring at once is rare; it would lose one wait, not corrupt */
 	__u32 h = r->head;
-	r->head = h + 1;
 	__u32 i = h & (RW_WRING_LEN - 1);
 	r->w[i].len_ns = len > 0xffffffffULL ? 0xffffffff : (__u32)len;
 	r->w[i].kind = kind;
 	r->w[i].end_ns = end;
+	/* publish after the slot is written: the agent drains up to head, so a
+	 * slot it reads below head is complete. The compiler barrier keeps the
+	 * order in the program; x86 keeps store order for other CPUs, weakly
+	 * ordered CPUs (arm64) may rarely show a stale slot (no store-release
+	 * in BPF at -mcpu=v1) */
+	asm volatile("" ::: "memory");
+	r->head = h + 1;
 }
 
 /* p is being woken: close its sleep, if one was open */

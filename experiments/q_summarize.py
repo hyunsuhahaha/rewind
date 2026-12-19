@@ -61,7 +61,7 @@ if os.path.exists(ov_p):
     ov = load(ov_p)
     out += ["", "## Q2: flag cost and runtime toggle (median, range over reps)", "",
             "| condition | runs | spans/s offered | agent CPU % | BPF kernel CPU % | agent RSS MB | spans held | events received by agent | receiver |", "|---|---|---|---|---|---|---|---|---|"]
-    for c in ("off", "ingest", "trigger", "waits", "ring"):
+    for c in ("off", "ingest", "trigger", "waits", "ringnd", "ring"):
         rs = [r for r in ov if r["cond"] == c]
         if rs:
             codes = {}

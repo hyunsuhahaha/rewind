@@ -72,6 +72,10 @@ type Config struct {
 	// (the first implementation) instead of keeping per-thread wait rings
 	// in the kernel that the agent reads when spans arrive
 	TraceWaitsEvents bool
+	// TraceWaitsDrain: ring mode, copy the rings into the agent this often
+	// and keep the copy for the retention (0: read the rings only when spans
+	// arrive; a ring that wraps before then truncates the spans)
+	TraceWaitsDrain time.Duration
 }
 
 // SealConfig: persist incidents as raw seals (bundle.Seal) and materialise
@@ -232,7 +236,8 @@ type Recorder struct {
 	tracedMu    sync.Mutex
 	tracedSeen  map[uint32]time.Time // kernel tgid -> last span
 	tracedSince map[uint32]int64     // kernel tgid -> unix ns its waits are recorded from
-	tracedSet   []uint32             // pushed to the kernel
+	waitStore   waitStore
+	tracedSet   []uint32 // pushed to the kernel
 
 	manualCh    chan manualReq
 	persistDone chan persistResult
@@ -577,6 +582,12 @@ func (r *Recorder) onTick(n int) {
 	r.lastTick.Store(event.MonoNow())
 	if n%5 == 0 && r.traceWaits.Load() {
 		r.syncTraced(nil, time.Now()) // expire processes that stopped sending spans
+	}
+	if d := r.cfg.TraceWaitsDrain; d > 0 && !r.cfg.TraceWaitsEvents && r.traceWaits.Load() && r.k != nil &&
+		n%max(int(d/time.Second), 1) == 0 {
+		if err := r.waitStore.drain(r.k, r.cfg.Rolling.Retention); err != nil {
+			r.log.Warn("trace_waits: drain wait rings", "err", err)
+		}
 	}
 	scan := r.state == Capturing || n%2 == 0
 	r.kfLast = nil
