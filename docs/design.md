@@ -104,6 +104,7 @@
 - **캡처 종료와 reader 지연**: 캡처를 끝낼 때 ringbuf reader가 종료 시각 이후 이벤트를 읽을 때까지(또는 10 ms 동안 새 이벤트가 없을 때까지) 최대 100 ms 기다린 뒤 post를 닫는다. 그래도 종료 시각 이전에 찍혔는데 닫은 뒤 읽힌 이벤트는 다음 이력으로 가고, manifest `loss.arrived_after_capture_end`에 센다(조용히 빠지지 않게). freeze 경계는 기존대로 writer가 timestamp로 pre/post를 다시 나눈다.
 
 ### 2.9 Incident Bundle
+- **Raw seal (기본)**: 캡처 직후에는 메모리의 이벤트 chunk·키프레임 압축 엔트리·메타데이터를 변환 없이 파일 1개(`sealed-incident-<id>.rwseal`)로 봉인만 하고, 아래의 번들 생성(`bundle.Write`)은 노드가 조용해진 뒤·처음 열 때·다른 머신에서 한다(`bundle.Materialize`). 결과 번들은 같다. 근거와 비용은 [raw-seal.md](raw-seal.md). `--seal=false`면 아래 과정을 캡처 직후에 바로 한다.
 - 임시 디렉터리(`.tmp-incident-*`)에 쓰고, 파일마다 fsync한 뒤 같은 파일시스템 안에서 rename으로 공개한다. 중간에 크래시하면 다음 시작 시 `.incomplete`로 표시한다.
 - 이벤트는 monotonic timestamp로 정렬해서 저장한다. ringbuf 순서는 CPU 간에 근사적일 뿐이다.
 - 디스크: 쓰기 전에 남은 공간을 점검한다(`min_free` 1 GiB 또는 10%). 부족하면 **증거 저장을 포기**한다(애플리케이션 우선). 전역 1 GiB / incident당 128 MiB / 최대 50개 제한을 두고, 오래된 것과 미완성부터 정리한다.

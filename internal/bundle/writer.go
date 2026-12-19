@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"rewind/internal/event"
@@ -59,6 +60,8 @@ type Input struct {
 	// precedence over Keyframes and avoids expanding the full history at once.
 	FrozenKeyframes *snapshot.WindowSnapshot
 	KeyframeDelta   bool // encode keyframes as row-level deltas after the first
+	// Seal: set when this input was read back from a raw seal
+	Seal *SealInfo
 }
 
 // AnalyzeFunc runs the investigation engine over a written (unpublished) bundle dir.
@@ -112,6 +115,12 @@ func Write(lim Limits, in Input, analyze AnalyzeFunc) (dir string, m Manifest, e
 		Status: StatusIncomplete, DataOrigin: in.DataOrigin, CreatedAt: time.Now().UTC(),
 		AgentVersion: in.AgentVersion, Node: in.Node, Trigger: in.Trigger, RelatedSignals: in.Related,
 		CapturePolicy: in.Policy, ClockSync: in.Clock, Loss: in.Loss,
+	}
+	if in.Seal != nil {
+		si := *in.Seal
+		si.MaterializedAt = m.CreatedAt
+		m.Seal = &si
+		m.CreatedAt = si.SealedAt // the incident's evidence time, for ordering
 	}
 	if m.RelatedSignals == nil {
 		m.RelatedSignals = []trigger.Trigger{}
@@ -443,6 +452,12 @@ func RecoverPartial(dir string) []string {
 	var out []string
 	for _, e := range ents {
 		name := e.Name()
+		if !e.IsDir() && strings.HasPrefix(name, sealTmpPrefix) {
+			// a seal interrupted before its rename has no trailer and
+			// cannot be verified: nothing in it is usable evidence
+			_ = os.Remove(filepath.Join(dir, name))
+			continue
+		}
 		if !e.IsDir() || len(name) < 14 || name[:14] != ".tmp-incident-" {
 			continue
 		}

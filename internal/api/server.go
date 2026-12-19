@@ -58,6 +58,9 @@ type Server struct {
 	// in the Host header. Anything else is refused: a DNS-rebinding page
 	// reaches a loopback listener with its own name as Host.
 	AllowedHosts []string
+	// Materialize, if set, turns a pending raw seal into a bundle when the
+	// incident is opened (bundle.Materialize with the agent's limits).
+	Materialize func(sealPath string) (string, error)
 
 	mu      sync.Mutex
 	cache   map[string]any
@@ -246,7 +249,18 @@ func errJSON(w http.ResponseWriter, code int, msg string) {
 }
 
 func (s *Server) dir(w http.ResponseWriter, r *http.Request) (string, bool) {
-	d, ok := bundle.Find(s.Root, r.PathValue("id"))
+	id := r.PathValue("id")
+	d, ok := bundle.Find(s.Root, id)
+	if !ok && s.Materialize != nil {
+		if p, sealed := bundle.FindSealed(s.Root, id); sealed {
+			md, err := s.Materialize(p)
+			if err != nil {
+				errJSON(w, 500, "materialize raw seal: "+err.Error())
+				return "", false
+			}
+			return md, true
+		}
+	}
 	if !ok {
 		errJSON(w, 404, "incident not found")
 	}

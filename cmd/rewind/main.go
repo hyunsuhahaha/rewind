@@ -52,6 +52,8 @@ func main() {
 		os.Exit(analyzeCmd(os.Args[2:]))
 	case "verify":
 		os.Exit(verifyCmd(os.Args[2:]))
+	case "materialize":
+		os.Exit(materializeCmd(os.Args[2:]))
 	case "check":
 		os.Exit(check())
 	case "version":
@@ -62,7 +64,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: rewind {check|agent|serve|console|analyze|verify|version} [flags]")
+	fmt.Fprintln(os.Stderr, "usage: rewind {check|agent|serve|console|analyze|verify|materialize|version} [flags]")
 	os.Exit(2)
 }
 
@@ -95,6 +97,10 @@ func agent(args []string, log *slog.Logger) int {
 	kfMB := fs.Int("keyframe-mb", 32, "memory budget for keyframes (MiB)")
 	kfDelta := fs.Bool("keyframe-delta", true, "store keyframes in bundles as row-level deltas")
 	kfMemDelta := fs.Bool("keyframe-mem-delta", true, "hold keyframe history in memory as row-level deltas")
+	seal := fs.Bool("seal", true, "persist incidents as raw seals (no decoding on the node at incident time) and materialise bundles later")
+	sealCompress := fs.Bool("seal-compress", false, "DEFLATE the raw seal (fewer bytes, more CPU at incident time)")
+	matQuiet := fs.Duration("materialize-quiet", 60*time.Second, "materialise pending seals after the recorder has been in Normal this long (0 = only when opened or via `rewind materialize`)")
+	matLow := fs.Bool("materialize-low-priority", true, "materialise in the background at nice 19 and the idle I/O class")
 	_ = fs.Parse(args)
 
 	pol, err := capture.LoadPolicy(*policyPath)
@@ -124,7 +130,8 @@ func agent(args []string, log *slog.Logger) int {
 	rec, err := capture.New(capture.Config{AgentVersion: version, Policy: pol, Rolling: rc, Limits: lim,
 		RingBufBytes: uint32(*ringMB) << 20, SchedBackend: *schedBackend, ContinuousDump: *dump, DisableTriggers: *noAuto,
 		Keyframes: capture.KeyframeConfig{Enabled: *kfOn && *dump == "", Method: *kfMethod, HostNetNSOnly: *kfHostNS, EveryNormal: *kfEvery, EveryCapture: *kfEveryCap,
-			MaxBytes: *kfMB << 20, Delta: *kfDelta, MemDelta: *kfMemDelta}}, log)
+			MaxBytes: *kfMB << 20, Delta: *kfDelta, MemDelta: *kfMemDelta},
+		Seal: capture.SealConfig{Enabled: *seal && *dump == "", Compress: *sealCompress, MaterializeQuiet: *matQuiet, LowPriority: *matLow}}, log)
 	if err != nil {
 		log.Error("start recorder", "err", err)
 		return 1
@@ -149,7 +156,8 @@ func agent(args []string, log *slog.Logger) int {
 			log.Warn("listening beyond loopback without --read-token-file: any client that reaches this address can read process lists, socket tables and bundles", "listen", *listen)
 		}
 	}
-	srv := (&api.Server{Root: *dir, Live: rec, Registry: reg, Log: log, Token: token, ReadToken: readTok, AllowedHosts: splitList(*allowHosts)}).Serve(*listen)
+	srv := (&api.Server{Root: *dir, Live: rec, Registry: reg, Log: log, Token: token, ReadToken: readTok, AllowedHosts: splitList(*allowHosts),
+		Materialize: materializer(lim)}).Serve(*listen)
 	log.Info("rewind agent running", "listen", *listen, "bundles", *dir, "policy", pol.Version, "trigger_policy", pol.Trigger.Version(), "continuous", *dump != "")
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -181,7 +189,8 @@ func serve(args []string, log *slog.Logger) int {
 	if !openReadsOK(log, *listen, readTok, *insecure) {
 		return 2
 	}
-	srv := (&api.Server{Root: *dir, Log: log, ReadToken: readTok, AllowedHosts: splitList(*allowHosts)}).Serve(*listen)
+	srv := (&api.Server{Root: *dir, Log: log, ReadToken: readTok, AllowedHosts: splitList(*allowHosts),
+		Materialize: materializer(bundle.DefaultLimits(*dir))}).Serve(*listen)
 	log.Info("serving bundles", "listen", *listen, "dir", *dir)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -194,6 +203,38 @@ func boolToCode(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+func analyzeBundle(d string) (any, string, error) {
+	res, err := analysis.Dir(d)
+	return res, res.Verdict, err
+}
+
+// materializer opens pending raw seals on demand (API).
+func materializer(lim bundle.Limits) func(string) (string, error) {
+	return func(p string) (string, error) {
+		d, _, err := bundle.Materialize(lim, p, analyzeBundle)
+		return d, err
+	}
+}
+
+// materializeCmd turns every pending raw seal in a bundle dir into a bundle.
+// It can run on another machine after copying the .rwseal files.
+func materializeCmd(args []string) int {
+	fs := flag.NewFlagSet("materialize", flag.ExitOnError)
+	dir := fs.String("bundle-dir", "/var/lib/rewind/bundles", "directory holding sealed-incident-*.rwseal files")
+	minFreeMB := fs.Uint64("min-free-mb", 1024, "never write if free disk would fall below this (MiB)")
+	_ = fs.Parse(args)
+	lim := bundle.DefaultLimits(*dir)
+	lim.MinFreeBytes = *minFreeMB << 20
+	dirs, errs := bundle.MaterializeAll(lim, analyzeBundle)
+	for _, d := range dirs {
+		fmt.Println(d)
+	}
+	for _, e := range errs {
+		fmt.Fprintln(os.Stderr, e)
+	}
+	return boolToCode(len(errs) > 0)
 }
 
 func analyzeCmd(args []string) int {
