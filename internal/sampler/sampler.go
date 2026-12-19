@@ -32,6 +32,12 @@ type SourceDelta struct {
 	SampledOut uint64 `json:"sampled_out"`
 	Emitted    uint64 `json:"emitted"`
 	Lost       uint64 `json:"lost"`
+	// cumulative kernel counters at this sample (since the programs were
+	// loaded): emitted_total <= seen_total holds exactly in every sample
+	// (kbpf.ReadStats read order); the interval deltas above can be off by
+	// a few events between the two lookups
+	SeenTotal    uint64 `json:"seen_total,omitempty"`
+	EmittedTotal uint64 `json:"emitted_total,omitempty"`
 }
 
 type Sample struct {
@@ -364,7 +370,8 @@ func (s *Sampler) Tick(mode string, scanProcs bool) (Sample, bool) {
 	for src := 0; src < kbpf.SrcMax; src++ {
 		g := func(kind int) uint64 { return st.Get(src, kind) - s.prevStats.Get(src, kind) }
 		smp.Sources[kbpf.SrcNames[src]] = SourceDelta{Seen: g(kbpf.StSeen), Filtered: g(kbpf.StFiltered),
-			SampledOut: g(kbpf.StSampledOut), Emitted: g(kbpf.StEmitted), Lost: g(kbpf.StLost)}
+			SampledOut: g(kbpf.StSampledOut), Emitted: g(kbpf.StEmitted), Lost: g(kbpf.StLost),
+			SeenTotal: st.Get(src, kbpf.StSeen), EmittedTotal: st.Get(src, kbpf.StEmitted)}
 	}
 	smp.TCPRetxEvents = st.Get(kbpf.SrcTCPRetx, kbpf.StSeen) - s.prevStats.Get(kbpf.SrcTCPRetx, kbpf.StSeen)
 	smp.TCPStateEvents = st.Get(kbpf.SrcTCPState, kbpf.StSeen) - s.prevStats.Get(kbpf.SrcTCPState, kbpf.StSeen)

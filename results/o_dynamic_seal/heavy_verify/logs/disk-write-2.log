@@ -1,0 +1,10 @@
+time=2026-12-19T20:07:35.872+09:00 level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-19T20:07:35.872+09:00 level=INFO msg="rewind agent running" listen=127.0.0.1:9190 bundles=/root/rw/o-run/b policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-19T20:08:11.019+09:00 level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-19T20:08:11.020+09:00 level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-19T20:08:11.020+09:00 level=INFO msg="incident started" id=ddb81780-8d67-4b91-b7c9-9e4c86e26164 trigger=manual pre_events=320542 pre_seconds=18.355794042 category=manual
+time=2026-12-19T20:08:11.020+09:00 level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-19T20:08:20.888+09:00 level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-19T20:08:26.983+09:00 level=INFO msg="incident persisted" id=ddb81780-8d67-4b91-b7c9-9e4c86e26164 state=persisted dir=/root/rw/o-run/b/incident-ddb81780-8d67-4b91-b7c9-9e4c86e26164 bytes=16966659 seconds=6.043597129 err=<nil>
+time=2026-12-19T20:08:26.983+09:00 level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-19T20:08:37.889+09:00 level=INFO msg=state from=COOLDOWN to=NORMAL
