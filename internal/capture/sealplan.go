@@ -69,6 +69,14 @@ func (t SealThresholds) diskCalm(s sampler.Sample) bool {
 	return s.IOSome < t.IOSomePct*r && s.DiskUtil < t.DiskUtil*r && s.DiskQueue < t.DiskQueue*r
 }
 
+// busy: any resource saturated. Materialisation (the deferred, expensive
+// half of the seal) waits while the node is busy: "no incident for a while"
+// alone let it run in the middle of a fault that no longer triggered
+// (experiment O: 16 MB / 68k writes during a disk fault).
+func (t SealThresholds) busy(s sampler.Sample) bool {
+	return t.diskSaturated(s) || t.memPressure(s) || (valid(s, sampler.SigPSICPU) && s.CPUSome >= t.CPUSomePct)
+}
+
 // planSeal picks the seal mode for one incident. Without a sample (sampler
 // not started, read failures) it falls back to the raw seal.
 func planSeal(mode string, holdMax time.Duration, t SealThresholds, s sampler.Sample, ok bool) sealPlan {

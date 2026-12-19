@@ -98,3 +98,23 @@ func TestHoldUntilCalm(t *testing.T) {
 		t.Fatalf("shutdown: %s (%s)", mode, why)
 	}
 }
+
+func TestBusyGatesMaterialize(t *testing.T) {
+	th := DefaultSealThresholds()
+	for _, c := range []struct {
+		s    sampler.Sample
+		busy bool
+	}{
+		{sampler.Sample{}, false},
+		{sampler.Sample{IOSome: 5, DiskUtil: 0.3, CPUSome: 10}, false},
+		{sampler.Sample{IOSome: 30}, true},
+		{sampler.Sample{DiskUtil: 0.99}, true},
+		{sampler.Sample{MemSome: 20}, true},
+		{sampler.Sample{CPUSome: 90}, true},
+		{sampler.Sample{CPUSome: 90, Invalid: []string{sampler.SigPSICPU}}, false},
+	} {
+		if got := th.busy(c.s); got != c.busy {
+			t.Errorf("%+v: busy=%v, want %v", c.s, got, c.busy)
+		}
+	}
+}

@@ -118,8 +118,8 @@ type IncidentRecord struct {
 	SealMode        string  `json:"seal_mode,omitempty"`
 	SealReason      string  `json:"seal_reason,omitempty"`
 	SealHeldSeconds float64 `json:"seal_held_seconds,omitempty"`
-	BundleBytes    int64   `json:"bundle_bytes"`
-	DetectLatencyS float64 `json:"detect_latency_s,omitempty"`
+	BundleBytes     int64   `json:"bundle_bytes"`
+	DetectLatencyS  float64 `json:"detect_latency_s,omitempty"`
 }
 
 type incident struct {
@@ -608,7 +608,17 @@ func (r *Recorder) onTick(n int) {
 // seal per run; the work runs off the control loop.
 func (r *Recorder) maybeMaterializeLocked(now uint64) {
 	q := r.cfg.Seal.MaterializeQuiet
-	if q <= 0 || now < r.normalSince+uint64(q) || !r.materializing.CompareAndSwap(false, true) {
+	if q <= 0 || now < r.normalSince+uint64(q) {
+		return
+	}
+	th := r.cfg.Seal.Thresholds
+	if th == (SealThresholds{}) {
+		th = DefaultSealThresholds()
+	}
+	if s, ok := r.smp.Last(); ok && th.busy(s) {
+		return // node still saturated: materialise later
+	}
+	if !r.materializing.CompareAndSwap(false, true) {
 		return
 	}
 	lim, low := r.cfg.Limits, r.cfg.Seal.LowPriority
