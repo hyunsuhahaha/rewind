@@ -102,6 +102,8 @@ type StoreStats struct {
 	TracedPIDs []uint32 `json:"traced_pids,omitempty"`
 	// WaitRings: the kernel's per-thread wait rings (trace_waits, ring mode)
 	WaitRings *RingStats `json:"wait_rings,omitempty"`
+	// WaitStore: the agent's copy of the rings (drain mode)
+	WaitStore *WaitStoreStats `json:"wait_store,omitempty"`
 }
 
 func (s *Store) Stats() StoreStats {

@@ -202,3 +202,23 @@ func TestRingWaits(t *testing.T) {
 		t.Fatalf("%+v", k)
 	}
 }
+
+func TestRingGapsAndSearch(t *testing.T) {
+	const ms = uint64(1e6)
+	r := Ring{Waits: []RingWait{
+		{EndMono: 10 * ms, LenNs: uint32(2 * ms), Kind: 1},
+		{EndMono: 50 * ms, LenNs: uint32(30 * ms), Kind: 2}, // 20..50
+		{EndMono: 60 * ms, LenNs: uint32(1 * ms), Kind: 1},
+		{EndMono: 200 * ms, LenNs: uint32(1 * ms), Kind: 1},
+	}, MaxLen: uint32(30 * ms), Gaps: []Gap{{From: 100 * ms, To: 120 * ms}}}
+	var w Waits
+	w.Add(r, 30*ms, 70*ms)
+	if w.IOSleepNs != int64(20*ms) || w.CPUWaitNs != int64(1*ms) || w.Truncated {
+		t.Fatalf("%+v", w)
+	}
+	var g Waits
+	g.Add(r, 90*ms, 110*ms)
+	if !g.Truncated || g.CPUWaitNs != 0 {
+		t.Fatalf("gap: %+v", g)
+	}
+}

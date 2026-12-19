@@ -7,6 +7,8 @@
 # start and the batch's arrival, the start of the span is gone.
 # Knobs, under steady CPU contention (4 x nproc busy loops) for the whole run:
 #   export  the app's span export interval (OTel BatchSpanProcessor default 5 s)
+# DRAIN: --trace-waits-drain (default 1s: the agent copies the rings every
+# second; 0: rings are read only when spans arrive, as in round 4)
 #   fsyncs  write+fsync rounds per fsync request (tracedemo -fsync-n): each
 #           fsync is one or more I/O sleeps (>= 1 ms, always recorded), so
 #           this sets how fast a thread fills its ring. (Short sleeps under
@@ -21,13 +23,13 @@
 # Must run as root. usage: q_ring_trunc.sh REWIND TRACEDEMO OUTDIR [REPS] ["1 5 15"] ["1 10 40"]
 set -uo pipefail
 BIN=${1:?rewind}; DEMO=${2:?tracedemo}; OUT=${3:?outdir}; REPS=${4:-2}; EXPORTS=${5:-"1 5 15"}; FSYNCS=${6:-"1 10 40"}
-DUR=${DUR:-60}; RATE=${RATE:-200}; PORT=9195; API=http://127.0.0.1:$PORT
+DUR=${DUR:-60}; DRAIN=${DRAIN:-1s}; RATE=${RATE:-200}; PORT=9195; API=http://127.0.0.1:$PORT
 HERE=$(cd "$(dirname "$0")" && pwd); D=${RUNROOT:-/root/rw/q4-run}
 mkdir -p "$OUT"
 for rep in $(seq "$REPS"); do for sl in $FSYNCS; do for e in $EXPORTS; do
   name="fsyncs${sl}-export${e}s-$rep"; rm -rf "$D"; sync; sleep 3; mkdir -p "$D/b" "$D/demo"
   "$BIN" agent --bundle-dir "$D/b" --listen 127.0.0.1:$PORT --capture 5s --no-auto-trigger \
-    --features trace_ingest,trace_waits --trace-waits-mode ring > "$D/agent.log" 2>&1 &
+    --features trace_ingest,trace_waits --trace-waits-mode ring --trace-waits-drain "$DRAIN" > "$D/agent.log" 2>&1 &
   apid=$!
   for _ in $(seq 40); do curl -sf $API/api/status >/dev/null && break; sleep 0.5; done
   sleep 3
@@ -36,7 +38,7 @@ for rep in $(seq "$REPS"); do for sl in $FSYNCS; do for e in $EXPORTS; do
   sleep 2
   "$DEMO" -otlp $API/v1/traces -duration ${DUR}s -rate "$RATE" -export-every ${e}s -fsync-n "$sl" -dir "$D/demo" -truth "$D/truth.jsonl" > "$D/demo.out" 2>&1 &
   dpid=$!
-  sleep $((DUR / 2))
+  sleep $((DUR - 3)) # late: with a long export interval the process is traced only after its first batch
   curl -s $API/api/status | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["status"]["traces"]))' > "$D/traces_status_mid.json"
   wait $dpid
   kill -- -"$cpid" 2>/dev/null

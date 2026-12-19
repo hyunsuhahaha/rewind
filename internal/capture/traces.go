@@ -34,6 +34,7 @@ func (r *Recorder) applyFeatures(c Controls) {
 	waits := on && c.Features[FeatureTraceWaits]
 	if r.traceWaits.Swap(waits) && !waits {
 		r.syncTraced(nil, time.Now()) // off: the kernel stops at once
+		r.waitStore.clear()
 	}
 }
 
@@ -85,6 +86,11 @@ func (r *Recorder) syncTraced(spans []tracejoin.Span, now time.Time) {
 		return
 	}
 	r.tracedSet = set
+	keep := make(map[uint32]bool, len(set))
+	for _, p := range set {
+		keep[p] = true
+	}
+	r.waitStore.forget(keep)
 	r.log.Info("trace_waits: traced processes", "pids", set)
 }
 
@@ -192,6 +198,9 @@ func (r *Recorder) TraceStats() *tracejoin.StoreStats {
 	s.TracedPIDs = r.tracedPIDs()
 	if r.traceWaits.Load() && !r.cfg.TraceWaitsEvents {
 		s.WaitRings = r.ringStats()
+		if r.cfg.TraceWaitsDrain > 0 {
+			s.WaitStore = r.waitStore.stats()
+		}
 	}
 	return &s
 }
@@ -253,6 +262,17 @@ func (r *Recorder) sumWaits(spans []tracejoin.Span) {
 	if len(need) == 0 {
 		return
 	}
+	if r.cfg.TraceWaitsDrain > 0 {
+		// copy what the rings gained since the last tick, then sum from the copy
+		if err := r.waitStore.drain(r.k, r.cfg.Rolling.Retention); err != nil {
+			r.log.Warn("trace_waits: drain wait rings", "err", err)
+		}
+		r.waitStore.mu.Lock()
+		rings, threads := r.waitStore.view(need)
+		r.sumSpans(spans, need, since, rings, threads)
+		r.waitStore.mu.Unlock()
+		return
+	}
 	rings := map[uint32]tracejoin.Ring{}
 	threads := map[uint32][]uint32{}
 	err := r.k.WaitRings(func(tid uint32, wr *kbpf.WaitRing) {
@@ -274,6 +294,11 @@ func (r *Recorder) sumWaits(spans []tracejoin.Span) {
 		r.log.Warn("trace_waits: read wait rings", "err", err)
 		return
 	}
+	r.sumSpans(spans, need, since, rings, threads)
+}
+
+func (r *Recorder) sumSpans(spans []tracejoin.Span, need map[uint32]bool, since map[uint32]int64,
+	rings map[uint32]tracejoin.Ring, threads map[uint32][]uint32) {
 	for i := range spans {
 		sp := &spans[i]
 		pid := sp.KernelPID()
