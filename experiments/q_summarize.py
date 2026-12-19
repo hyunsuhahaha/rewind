@@ -32,7 +32,7 @@ join = load(os.path.join(root, "join", "results.jsonl"))
 out += ["## Q1: kernel waits joined to spans (median, range over reps)", "",
         "| features | fault | precision | runs | triggered | verify | trigger after fault (s) | CPU wait found | CPU wait misattributed | I/O wait found | I/O wait misattributed | slow spans | cause named | named & correct | baseline spans blamed |",
         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
-FEATS = ("base", "waits")
+FEATS = ("base", "waits", "ring")
 for feats in FEATS:
   for fault in ("cpu", "disk"):
     for prec in ("thread", "process"):
@@ -60,15 +60,15 @@ ov_p = os.path.join(root, "overhead", "results.jsonl")
 if os.path.exists(ov_p):
     ov = load(ov_p)
     out += ["", "## Q2: flag cost and runtime toggle (median, range over reps)", "",
-            "| condition | runs | spans/s offered | agent CPU % | agent RSS MB | spans held | events received by agent | receiver |", "|---|---|---|---|---|---|---|---|"]
-    for c in ("off", "ingest", "trigger", "waits"):
+            "| condition | runs | spans/s offered | agent CPU % | BPF kernel CPU % | agent RSS MB | spans held | events received by agent | receiver |", "|---|---|---|---|---|---|---|---|---|"]
+    for c in ("off", "ingest", "trigger", "waits", "ring"):
         rs = [r for r in ov if r["cond"] == c]
         if rs:
             codes = {}
             for r in rs:
                 for k, v in r["export_status"].items():
                     codes[k] = codes.get(k, 0) + v
-            out.append(f"| {c} | {len(rs)} | {rng([r['spans_per_s'] for r in rs], '{:.0f}')} | {rng([r['agent_cpu_pct'] for r in rs])} | "
+            out.append(f"| {c} | {len(rs)} | {rng([r['spans_per_s'] for r in rs], '{:.0f}')} | {rng([r['agent_cpu_pct'] for r in rs])} | {rng([r.get('bpf_cpu_pct') for r in rs])} | "
                        f"{rng([r['rss_kb'] / 1024 for r in rs], '{:.1f}')} | {rng([r['spans_held'] for r in rs], '{:.0f}')} | "
                        f"{rng([(r.get('kernel') or {}).get('events_received') for r in rs], '{:.0f}')} | {codes} |")
     out += ["", "Runtime toggle (PATCH /api/control while running):", ""]

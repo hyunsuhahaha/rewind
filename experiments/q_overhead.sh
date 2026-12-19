@@ -7,7 +7,11 @@
 #   off      no feature: the receiver answers 404, spans are dropped
 #   ingest   trace_ingest: spans parsed, pid/tid mapped, kept in the ring
 #   trigger  trace_ingest,trace_trigger (threshold 600 s: checked, never fires)
-#   waits    trace_ingest,trace_waits: the app's waits kept in full by the kernel
+#   waits    trace_ingest,trace_waits, events mode: every traced wait sent as an event
+#   ring     trace_ingest,trace_waits, ring mode: per-thread wait rings, read when spans arrive
+# Besides the agent's CPU, the kernel time of REWIND's BPF programs
+# (kernel.bpf_stats_enabled=1, run_time_ns from the program fds' fdinfo):
+# it runs on the application's threads and is not in the agent's CPU.
 # Then, in the ingest condition, the flag is turned off and on again through
 # PATCH /api/control while the agent runs, and the receiver's answers, the
 # span ring and the audit history are recorded.
@@ -19,6 +23,8 @@ DUR=${DUR:-40}; RATE=${RATE:-2000}
 PORT=9193; API=http://127.0.0.1:$PORT; D=${RUNROOT:-/root/rw/q2-run}
 mkdir -p "$OUT"
 ticks() { awk '{print $14+$15}' "/proc/$1/stat"; }
+bpfns() { cat /proc/"$1"/fdinfo/* 2>/dev/null | awk '/^run_time_ns:/{s+=$2} END{print s+0}'; }
+sysctl -qw kernel.bpf_stats_enabled=1
 one_span() { python3 - <<'PY'
 import json,os,time
 n=time.time_ns()
@@ -36,16 +42,16 @@ held() { curl -s $API/api/status | python3 -c 'import json,sys; t=json.load(sys.
 
 run_one() { # cond rep
   local cond=$1 rep=$2 feat=""
-  case $cond in ingest) feat="--features trace_ingest" ;; waits) feat="--features trace_ingest,trace_waits" ;; trigger) feat="--features trace_ingest,trace_trigger --trace-trigger-ms 600000" ;; esac
+  case $cond in ingest) feat="--features trace_ingest" ;; waits) feat="--features trace_ingest,trace_waits --trace-waits-mode events" ;; ring) feat="--features trace_ingest,trace_waits --trace-waits-mode ring" ;; trigger) feat="--features trace_ingest,trace_trigger --trace-trigger-ms 600000" ;; esac
   rm -rf "$D"; mkdir -p "$D/b" "$D/demo"
   # shellcheck disable=SC2086
   "$BIN" agent --bundle-dir "$D/b" --listen 127.0.0.1:$PORT --no-auto-trigger $feat > "$D/agent.log" 2>&1 &
   local apid=$!
   for _ in $(seq 40); do curl -sf $API/api/status >/dev/null && break; sleep 0.5; done
   sleep 5
-  local t0; t0=$(ticks $apid)
+  local t0; t0=$(ticks $apid); local b0; b0=$(bpfns $apid)
   "$DEMO" -otlp $API/v1/traces -duration ${DUR}s -rate "$RATE" -compute-ms 1 -dir "$D/demo" > "$D/demo.out" 2>&1
-  local t1; t1=$(ticks $apid)
+  local t1; t1=$(ticks $apid); local b1; b1=$(bpfns $apid)
   local rss; rss=$(awk '/VmRSS/{print $2}' /proc/$apid/status)
   local h; h=$(held)
   local ev; ev=$(curl -s $API/api/status | python3 -c 'import json,sys; s=json.load(sys.stdin)["status"]; print(json.dumps({"events_received": s.get("userspace_events_received"), "queue_dropped": s.get("userspace_queue_dropped")}))')
@@ -59,17 +65,18 @@ run_one() { # cond rep
   fi
   kill -INT $apid; wait $apid 2>/dev/null
   local hz; hz=$(getconf CLK_TCK)
-  python3 - "$cond" "$rep" "$t0" "$t1" "$hz" "$rss" "$h" "$DUR" "$D/demo.out" "$tog" <<'PY' | tee -a "$OUT/results.jsonl"
+  python3 - "$cond" "$rep" "$t0" "$t1" "$hz" "$rss" "$h" "$DUR" "$D/demo.out" "$tog" "$b0" "$b1" <<'PY' | tee -a "$OUT/results.jsonl"
 import json,sys
-cond,rep,t0,t1,hz,rss,held,dur,demo,tog=sys.argv[1:]
+cond,rep,t0,t1,hz,rss,held,dur,demo,tog,b0,b1=sys.argv[1:]
 d=json.loads(open(demo).read().strip().splitlines()[-1])
 cpu=(int(t1)-int(t0))/int(hz)
 print(json.dumps({"cond":cond,"rep":int(rep),"agent_cpu_s":round(cpu,2),"agent_cpu_pct":round(100*cpu/float(dur),2),
+  "bpf_cpu_pct":round(100*(int(b1)-int(b0))/1e9/float(dur),2),
   "spans_sent":d["spans_sent"],"spans_per_s":round(d["spans_sent"]/float(dur)),"export_status":d["export_status"],
   "rss_kb":int(rss),"spans_held":None if held=="null" else int(held),"toggle":json.loads(tog),
   "kernel":json.load(open(demo.rsplit("/",1)[0]+"/kernel_sources.json"))}))
 PY
   rm -rf "$D"
 }
-for rep in $(seq "$REPS"); do for c in ${CONDS:-off ingest trigger waits}; do run_one $c "$rep"; done; done
+for rep in $(seq "$REPS"); do for c in ${CONDS:-off ingest trigger waits ring}; do run_one $c "$rep"; done; done
 echo "wrote $OUT/results.jsonl"

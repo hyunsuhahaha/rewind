@@ -79,6 +79,8 @@ type commonObjects struct {
 	RqInfos           *ebpf.Map     `ebpf:"rq_infos"`
 	Traced            *ebpf.Map     `ebpf:"traced"`
 	SleepStart        *ebpf.Map     `ebpf:"sleep_start"`
+	Wrings            *ebpf.Map     `ebpf:"wrings"`
+	WringZero         *ebpf.Map     `ebpf:"wring_zero"`
 	BlockRqInsert     *ebpf.Program `ebpf:"rw_block_rq_insert"`
 	BlockRqIssue      *ebpf.Program `ebpf:"rw_block_rq_issue"`
 	BlockRqComplete   *ebpf.Program `ebpf:"rw_block_rq_complete"`
@@ -118,6 +120,60 @@ type Kernel struct {
 	cfg     Config   // last policy config (SetConfig)
 	traced  []uint32 // traced tgids (SetTraced)
 	tracedM uint32   // traced_min_ns
+	tracedR bool     // ring mode
+}
+
+// WringLen mirrors RW_WRING_LEN.
+const WringLen = 1024
+
+// Wait kinds in a wait ring (enum rw_wait_kind).
+const (
+	WaitRunQ   = 1
+	WaitIOWait = 2
+	WaitDState = 3
+)
+
+// Wait is one wait of a traced thread (struct rw_wait).
+type Wait struct {
+	EndNs uint64 // monotonic
+	LenNs uint32
+	Kind  uint32
+}
+
+// WaitRing is one traced thread's recent waits (struct rw_wring). Head is
+// the number of waits ever written; the last min(Head, WringLen) are kept.
+type WaitRing struct {
+	Tgid uint32
+	Head uint32
+	W    [WringLen]Wait
+}
+
+// WaitRings calls fn for every traced thread's ring (ring mode). The ring
+// is reused between calls: copy what you keep.
+func (k *Kernel) WaitRings(fn func(tid uint32, r *WaitRing)) error {
+	var tid uint32
+	r := new(WaitRing)
+	it := k.objs.Wrings.Iterate()
+	for it.Next(&tid, r) {
+		fn(tid, r)
+	}
+	return it.Err()
+}
+
+// dropRings deletes the rings of threads whose process is not traced.
+func (k *Kernel) dropRings(keep map[uint32]bool) {
+	var tid uint32
+	r := new(WaitRing)
+	var del []uint32
+	it := k.objs.Wrings.Iterate()
+	for it.Next(&tid, r) {
+		if !keep[r.Tgid] {
+			del = append(del, tid)
+		}
+	}
+	for _, t := range del {
+		_ = k.objs.Wrings.Delete(t)
+	}
 }
 
 // TracedMax: how many processes can be traced at once (RW_TRACED_MAX).
@@ -126,7 +182,7 @@ const TracedMax = 64
 // SetTraced replaces the set of traced processes (kernel tgids): their
 // run-queue waits >= minNs are emitted whatever the policy thresholds, and
 // their uninterruptible sleeps become io_sleep events. Empty turns it off.
-func (k *Kernel) SetTraced(tgids []uint32, minNs uint32) error {
+func (k *Kernel) SetTraced(tgids []uint32, minNs uint32, ring bool) error {
 	if len(tgids) > TracedMax {
 		tgids = tgids[:TracedMax]
 	}
@@ -145,13 +201,20 @@ func (k *Kernel) SetTraced(tgids []uint32, minNs uint32) error {
 		}
 	}
 	k.traced = append(k.traced[:0], tgids...)
-	k.tracedM = minNs
-	return k.writeConfig()
+	k.tracedM, k.tracedR = minNs, ring
+	if err := k.writeConfig(); err != nil {
+		return err
+	}
+	k.dropRings(want)
+	return nil
 }
 
 func (k *Kernel) writeConfig() error {
 	c := k.cfg
 	c.TracedN, c.TracedMinNs = uint32(len(k.traced)), k.tracedM
+	if k.tracedR {
+		c.TracedRing = 1
+	}
 	return k.objs.RwCfg.Update(uint32(0), &c, ebpf.UpdateAny)
 }
 
@@ -395,7 +458,7 @@ func (k *Kernel) MapMemory() map[string]uint64 {
 	for name, m := range map[string]*ebpf.Map{
 		"events": k.objs.Events, "rw_cfg": k.objs.RwCfg, "stats": k.objs.Stats,
 		"hists": k.objs.Hists, "sched_" + k.Backend: k.schedMap, "rq_infos": k.objs.RqInfos,
-		"traced": k.objs.Traced, "sleep_start": k.objs.SleepStart,
+		"traced": k.objs.Traced, "sleep_start": k.objs.SleepStart, "wrings": k.objs.Wrings,
 	} {
 		out[name] = fdinfoMemlock(m.FD())
 	}
@@ -427,7 +490,7 @@ func (k *Kernel) Close() {
 			c.Close()
 		}
 	}
-	for _, c := range []interface{ Close() error }{k.objs.Events, k.objs.RwCfg, k.objs.Stats, k.objs.Hists, k.objs.RqInfos, k.objs.Traced, k.objs.SleepStart,
+	for _, c := range []interface{ Close() error }{k.objs.Events, k.objs.RwCfg, k.objs.Stats, k.objs.Hists, k.objs.RqInfos, k.objs.Traced, k.objs.SleepStart, k.objs.Wrings, k.objs.WringZero,
 		k.objs.BlockRqInsert, k.objs.BlockRqIssue, k.objs.BlockRqComplete, k.objs.TcpRetransmitSkb, k.objs.InetSockSetState} {
 		if c != nil {
 			c.Close()

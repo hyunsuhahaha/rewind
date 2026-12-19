@@ -60,6 +60,27 @@ enum rw_sleep_kind {
 
 #define RW_TRACED_MAX 64
 
+/* traced_ring mode: each traced thread's waits go to its own ring in the
+ * map `wrings` instead of the event ring buffer. The agent reads a thread's
+ * ring when that thread's spans arrive and sums the waits inside each span:
+ * no per-wait wakeup, decode or buffering in user space. */
+#define RW_WRING_LEN 1024 /* power of two */
+enum rw_wait_kind {
+	RW_WAIT_RUNQ   = 1, /* run-queue wait */
+	RW_WAIT_IOWAIT = 2, /* uninterruptible sleep in io_schedule() */
+	RW_WAIT_DSTATE = 3, /* other uninterruptible sleep */
+};
+struct rw_wait {
+	__u64 end_ns; /* bpf_ktime_get_ns() when the wait ended */
+	__u32 len_ns;
+	__u32 kind;
+};
+struct rw_wring {
+	__u32 tgid;
+	__u32 head; /* total waits written; slot = head % RW_WRING_LEN */
+	struct rw_wait w[RW_WRING_LEN];
+};
+
 enum rw_block_issuer_src {
 	RW_ISSUER_INSERT = 1, /* task seen at block_rq_insert (closer to submitter) */
 	RW_ISSUER_ISSUE  = 2, /* task seen at block_rq_issue (often a kworker / plug flusher) */
@@ -129,6 +150,8 @@ struct rw_config {
 	 * thresholds, and their uninterruptible sleeps become RW_EV_IO_SLEEP. */
 	__u32 traced_n;         /* entries in `traced`; 0 skips every lookup */
 	__u32 traced_min_ns;
+	__u32 traced_ring;      /* 1: traced waits go to `wrings`, not to the event ring buffer */
+	__u32 _pad2;
 };
 
 struct rw_hist {

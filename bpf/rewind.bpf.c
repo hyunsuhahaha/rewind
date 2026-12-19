@@ -104,6 +104,26 @@ struct {
 	__type(value, struct sched_start);
 } sleep_start SEC(".maps");
 
+/* Per-thread wait rings (traced_ring mode). Not preallocated: only traced
+ * threads get one (16 KiB each). The agent deletes the rings of processes it
+ * stops tracing. Non-preallocated hash maps in tracing programs need the
+ * BPF memory allocator (kernel >= 6.1). */
+struct {
+	__uint(type, BPF_MAP_TYPE_HASH);
+	__uint(map_flags, BPF_F_NO_PREALLOC);
+	__uint(max_entries, 4096);
+	__type(key, __u32);
+	__type(value, struct rw_wring);
+} wrings SEC(".maps");
+
+/* all-zero value to create a ring from (a 16 KiB value cannot live on the stack) */
+struct {
+	__uint(type, BPF_MAP_TYPE_ARRAY);
+	__uint(max_entries, 1);
+	__type(key, __u32);
+	__type(value, struct rw_wring);
+} wring_zero SEC(".maps");
+
 struct rq_info {
 	__u64 issue_ts;
 	__u64 cgroup_id;
@@ -292,6 +312,33 @@ static __always_inline void sleep_begin(struct rw_config *c, struct task_struct 
 	bpf_map_update_elem(&sleep_start, &tid, &v, BPF_ANY);
 }
 
+static __always_inline void wring_add(__u32 tid, __u32 tgid, __u64 end, __u64 len, __u32 kind)
+{
+	struct rw_wring *r = bpf_map_lookup_elem(&wrings, &tid);
+	if (!r) {
+		__u32 z = 0;
+		struct rw_wring *zero = bpf_map_lookup_elem(&wring_zero, &z);
+		if (!zero)
+			return;
+		bpf_map_update_elem(&wrings, &tid, zero, BPF_NOEXIST); /* EEXIST: another CPU won */
+		r = bpf_map_lookup_elem(&wrings, &tid);
+		if (!r) { /* map full */
+			stat_inc(RW_SRC_SCHED * RW_ST_PER_SRC + RW_ST_LOST);
+			return;
+		}
+		r->tgid = tgid;
+	}
+	/* not atomic (-mcpu=v1 has no fetch-and-add with a result): a thread's
+	 * waits end one after another (woken, then run), so two CPUs writing
+	 * the same ring at once is rare; it would lose one wait, not corrupt */
+	__u32 h = r->head;
+	r->head = h + 1;
+	__u32 i = h & (RW_WRING_LEN - 1);
+	r->w[i].len_ns = len > 0xffffffffULL ? 0xffffffff : (__u32)len;
+	r->w[i].kind = kind;
+	r->w[i].end_ns = end;
+}
+
 /* p is being woken: close its sleep, if one was open */
 static __always_inline void sleep_end(struct rw_config *c, struct task_struct *p)
 {
@@ -307,6 +354,11 @@ static __always_inline void sleep_end(struct rw_config *c, struct task_struct *p
 	bpf_map_delete_elem(&sleep_start, &tid);
 	if (now < start || now - start > SCHED_ANOMALY_NS || now - start < c->traced_min_ns)
 		return;
+	if (c->traced_ring) {
+		wring_add(tid, BPF_CORE_READ(p, tgid), now, now - start,
+			  kind == RW_SLEEP_IOWAIT ? RW_WAIT_IOWAIT : RW_WAIT_DSTATE);
+		return;
+	}
 	stat_inc(RW_SRC_SCHED * RW_ST_PER_SRC + RW_ST_SEEN);
 	struct rw_event *e = reserve(RW_SRC_SCHED);
 	if (!e)
@@ -388,8 +440,17 @@ static __always_inline void sched_measured(struct rw_config *c, struct task_stru
 		}
 	}
 	/* a traced process's waits are all kept (down to traced_min_ns): the
-	 * thresholds would turn most of a slow request's wait into "none" */
-	if (!(delta < c->sched_thresh_ns && delta >= c->traced_min_ns && is_traced(c, next)) &&
+	 * thresholds would turn most of a slow request's wait into "none".
+	 * ring mode: into the thread's wait ring; the event stream keeps its
+	 * usual policy. events mode: as events, below the threshold too. */
+	int traced = c->traced_n && delta >= c->traced_min_ns && is_traced(c, next);
+	if (traced && c->traced_ring) {
+		if (!have_ids)
+			tgid = BPF_CORE_READ(next, tgid);
+		wring_add(tid, tgid, now, delta, RW_WAIT_RUNQ);
+		traced = 0;
+	}
+	if (!(traced && delta < c->sched_thresh_ns) &&
 	    !should_emit(RW_SRC_SCHED, delta, c->sched_thresh_ns, c->sched_sample_n))
 		return;
 

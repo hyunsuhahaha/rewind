@@ -48,12 +48,15 @@ func (r *Recorder) syncTraced(spans []tracejoin.Span, now time.Time) {
 	r.tracedMu.Lock()
 	defer r.tracedMu.Unlock()
 	if r.tracedSeen == nil {
-		r.tracedSeen = map[uint32]time.Time{}
+		r.tracedSeen, r.tracedSince = map[uint32]time.Time{}, map[uint32]int64{}
 	}
 	on := r.traceWaits.Load()
 	if on {
 		for i := range spans {
 			if pid := spans[i].KernelPID(); pid != 0 && (spans[i].Host == "" || r.hostname == "" || spans[i].Host == r.hostname) {
+				if _, ok := r.tracedSeen[pid]; !ok {
+					r.tracedSince[pid] = now.UnixNano() + int64(time.Second) // margin: the kernel set is updated below
+				}
 				r.tracedSeen[pid] = now
 			}
 		}
@@ -62,6 +65,7 @@ func (r *Recorder) syncTraced(spans []tracejoin.Span, now time.Time) {
 	for pid, t := range r.tracedSeen {
 		if !on || now.Sub(t) > tracedIdle {
 			delete(r.tracedSeen, pid)
+			delete(r.tracedSince, pid)
 			continue
 		}
 		set = append(set, pid)
@@ -75,7 +79,7 @@ func (r *Recorder) syncTraced(spans []tracejoin.Span, now time.Time) {
 	if slices.Equal(set, r.tracedSet) || r.k == nil {
 		return
 	}
-	if err := r.k.SetTraced(set, tracedMinNs); err != nil {
+	if err := r.k.SetTraced(set, tracedMinNs, !r.cfg.TraceWaitsEvents); err != nil {
 		r.log.Warn("trace_waits: set traced processes", "err", err)
 		return
 	}
@@ -106,6 +110,9 @@ func (r *Recorder) IngestSpans(spans []tracejoin.Span) (IngestResult, error) {
 	tracejoin.ResolvePIDs(spans, r.procTable())
 	if r.traceWaits.Load() {
 		r.syncTraced(spans, time.Now())
+		if !r.cfg.TraceWaitsEvents {
+			r.sumWaits(spans)
+		}
 	}
 	r.spans.Add(spans)
 	res := IngestResult{Accepted: len(spans)}
@@ -214,4 +221,70 @@ func (r *Recorder) procTable() []tracejoin.Proc {
 		out[i] = tracejoin.Proc{NSPID: p.PID, HostPID: p.HostPID, Comm: p.Comm, Threads: tids[p.HostPID]}
 	}
 	return out
+}
+
+// sumWaits (trace_waits, ring mode) attaches to each span the waits its
+// thread (or, without thread.id, every thread of its process) had during
+// the span, read from the kernel's per-thread wait rings. One pass over the
+// rings per batch. Spans that started before their process was traced are
+// left alone (their early waits were never recorded).
+func (r *Recorder) sumWaits(spans []tracejoin.Span) {
+	if r.k == nil {
+		return
+	}
+	r.tracedMu.Lock()
+	since := make(map[uint32]int64, len(r.tracedSince))
+	for pid, t := range r.tracedSince {
+		since[pid] = t
+	}
+	r.tracedMu.Unlock()
+	need := map[uint32]bool{}
+	for i := range spans {
+		if pid := spans[i].KernelPID(); pid != 0 {
+			if t, ok := since[pid]; ok && spans[i].StartNs >= t {
+				need[pid] = true
+			}
+		}
+	}
+	if len(need) == 0 {
+		return
+	}
+	rings := map[uint32]tracejoin.Ring{}
+	threads := map[uint32][]uint32{}
+	err := r.k.WaitRings(func(tid uint32, wr *kbpf.WaitRing) {
+		if !need[wr.Tgid] {
+			return
+		}
+		n := min(wr.Head, kbpf.WringLen)
+		ws := make([]tracejoin.RingWait, 0, n)
+		for i := wr.Head - n; i != wr.Head; i++ {
+			x := wr.W[i%kbpf.WringLen]
+			if x.EndNs != 0 {
+				ws = append(ws, tracejoin.RingWait{EndMono: x.EndNs, LenNs: x.LenNs, Kind: x.Kind})
+			}
+		}
+		rings[tid] = tracejoin.Ring{Waits: ws, Full: wr.Head > kbpf.WringLen}
+		threads[wr.Tgid] = append(threads[wr.Tgid], tid)
+	})
+	if err != nil {
+		r.log.Warn("trace_waits: read wait rings", "err", err)
+		return
+	}
+	for i := range spans {
+		sp := &spans[i]
+		pid := sp.KernelPID()
+		if !need[pid] || sp.StartNs < since[pid] {
+			continue
+		}
+		from, to := wallToMono(sp.StartNs), wallToMono(sp.EndNs)
+		w := &tracejoin.Waits{}
+		if tid := sp.KernelTID(); sp.TID != 0 && tid != 0 {
+			w.Add(rings[tid], from, to) // no ring: the thread had no wait >= tracedMinNs
+		} else {
+			for _, t := range threads[pid] {
+				w.Add(rings[t], from, to)
+			}
+		}
+		sp.Waits = w
+	}
 }
