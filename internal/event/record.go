@@ -23,6 +23,10 @@ const (
 	TypeBlock    = 2
 	TypeTCPRetx  = 3
 	TypeTCPState = 4
+	// TypeIOSleep: uninterruptible sleep of a traced thread (a process that
+	// sends OTel spans). Sched payload: SchedDelayNs = sleep, SchedKind = 1
+	// iowait (io_schedule) / 2 other D state (journal commit, page lock...).
+	TypeIOSleep = 5
 )
 
 var le = binary.LittleEndian
@@ -118,6 +122,8 @@ func TypeName(t uint32) string {
 		return "tcp_retransmit"
 	case TypeTCPState:
 		return "tcp_state"
+	case TypeIOSleep:
+		return "io_sleep"
 	}
 	return fmt.Sprintf("unknown_%d", t)
 }
@@ -130,6 +136,16 @@ func SchedKindName(k uint32) string {
 		return "wakeup_new"
 	case 3:
 		return "preempt"
+	}
+	return "unknown"
+}
+
+func SleepKindName(k uint32) string {
+	switch k {
+	case 1:
+		return "iowait"
+	case 2:
+		return "uninterruptible"
 	}
 	return "unknown"
 }
@@ -204,6 +220,10 @@ func Decode(r Record, seq uint64, wall string) JSON {
 		j.DelayNs = r.SchedDelayNs()
 		j.SchedKind = SchedKindName(r.SchedKind())
 		j.PIDSemantics = "delayed_task"
+	case TypeIOSleep:
+		j.DelayNs = r.SchedDelayNs()
+		j.SchedKind = SleepKindName(r.SchedKind())
+		j.PIDSemantics = "sleeping_task"
 	case TypeBlock:
 		j.LatencyNs = r.BlockLatencyNs()
 		j.Dev = DevString(r.BlockDev())

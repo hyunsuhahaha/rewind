@@ -146,7 +146,7 @@ func TestResolvePIDs(t *testing.T) {
 	if spans[2].HostPID != 9001 || spans[2].HostTID != 9007 {
 		t.Fatalf("exe narrowing: %+v", spans[2])
 	}
-	if spans[3].kernelPID() != 0 || spans[4].kernelPID() != 0 {
+	if spans[3].KernelPID() != 0 || spans[4].KernelPID() != 0 {
 		t.Fatalf("ambiguous/unknown must not join: %+v %+v", spans[3], spans[4])
 	}
 	// join: kernel events of host tid 6842 count for span 0 (thread), span 1 falls back to process
@@ -156,4 +156,22 @@ func TestResolvePIDs(t *testing.T) {
 		t.Fatalf("join after resolve: %+v", j)
 	}
 	ResolvePIDs(spans[:1], nil) // no process table: unchanged
+}
+
+// An fsync request mostly sleeps waiting for the journal commit that jbd2
+// issues: its own block I/O is short, the io_sleep event carries the wait.
+func TestJoinIOSleep(t *testing.T) {
+	const ms = uint64(1e6)
+	wall := func(m uint64) int64 { return int64(m) }
+	sp := []Span{{TraceID: "a", SpanID: "b", PID: 10, TID: 11, StartNs: int64(100 * ms), EndNs: int64(150 * ms)}}
+	recs := []event.Record{
+		rec(event.TypeBlock, 10, 11, 120*ms, 4*ms),    // own write: 4 ms
+		rec(event.TypeIOSleep, 10, 11, 145*ms, 40*ms), // slept 105..145
+		rec(event.TypeIOSleep, 10, 12, 145*ms, 40*ms), // another thread: not this span
+		rec(event.TypeSched, 10, 11, 147*ms, 2*ms),
+	}
+	k := Join(sp, "", Records(recs), wall)[0].Kernel
+	if k.IOSleepNs != int64(40*ms) || k.IOSleeps != 1 || k.IOWaitNs() != int64(40*ms) || k.Dominant != "block_io" || k.Explained != 0.84 {
+		t.Fatalf("%+v", k)
+	}
 }

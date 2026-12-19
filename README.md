@@ -121,7 +121,18 @@ OpenTelemetry 트레이스는 "이 요청이 2초 걸렸다"까지만 압니다.
 | 원인을 말했을 때 맞은 비율 (CPU / 디스크 장애) | **76% / 99%** | 41% / 100% |
 | 느린 요청 중 원인을 말한 비율 | 40~46% | 81% |
 
-원인을 말하면 거의 맞지만, 느린 요청의 절반 정도는 아직 `none`입니다. 평소 비용을 줄이려고 짧은 대기(run-queue 5 ms, 블록 I/O 10 ms 미만)는 표본만 남기고, fsync 시간의 대부분은 요청 스레드가 아니라 저널 스레드(jbd2)가 낸 I/O를 기다리는 시간이기 때문입니다. 스팬에 `thread.id`가 없으면 같은 프로세스의 대기를 다 붙이게 되어 오귀속이 79%로 뜁니다. 비용은 초당 약 950 스팬에서 에이전트 CPU +0.07%p, 메모리 +5 MB였습니다.
+원인을 말하면 거의 맞지만, 기본 설정에선 느린 요청의 절반 정도가 `none`입니다. 평소 비용을 줄이려고 짧은 대기(run-queue 5 ms, 블록 I/O 10 ms 미만)는 표본만 남기고, fsync 시간의 대부분은 요청 스레드가 아니라 저널 스레드(jbd2)가 낸 I/O를 기다리는 시간이기 때문입니다. 스팬에 `thread.id`가 없으면 같은 프로세스의 대기를 다 붙이게 되어 오귀속이 79%로 뜁니다. 비용은 초당 약 950 스팬에서 에이전트 CPU +0.07%p, 메모리 +5 MB였습니다.
+
+**`none` 줄이기 (`trace_waits` 플래그)**: 스팬을 보내 온 프로세스에 한해서, 커널이 짧은 대기까지 전부 보내고 "I/O 때문에 잠들어 실행 못 한 시간"을 직접 재서 보내게 했습니다. 남이 낸 I/O를 기다린 시간도 요청에 붙습니다.
+
+| 같은 장애, 스레드 단위 | 기본 | `trace_waits` |
+|---|---|---|
+| 느린 요청 중 원인을 말한 비율 (CPU / 디스크 장애) | 42% / 52% | **100% / 100%** |
+| 말한 원인의 정확도 (CPU / 디스크 장애) | 74% / 99% | **99% / 100%** |
+| 실제 I/O 대기 중 요청에 붙은 비율 (디스크 장애) | 5% | **100%** |
+| 에이전트 CPU (초당 약 950 요청) | 1.48% | 6.08% |
+
+대신 대상 앱의 요청 수만큼 커널 이벤트가 늘어서(이번엔 37배) 에이전트 CPU가 4.6%p 늘었습니다. 그래서 기본은 꺼 두고, 원인을 꼭 알아야 하는 서비스에만 켜는 플래그로 두었습니다. CPU 장애는 조건당 1회만 트리거돼 표본이 작습니다. 원자료 [`results/q_trace_waits/`](results/q_trace_waits/)
 
 만들다가 발견한 것: 앱이 보고하는 pid(컨테이너·WSL 안의 번호)와 커널 이벤트의 pid가 달라서 처음엔 하나도 결합되지 않았습니다. 상태 키프레임의 프로세스 표로 pid와 스레드 id를 커널 번호로 바꿔서 해결했습니다.
 
@@ -228,7 +239,7 @@ curl -XPOST 127.0.0.1:9090/api/trigger -H 'Content-Type: application/json' -d '{
 ./bin/rewind console --agent node-a=http://10.0.0.11:9090,/etc/rewind/a.token
 ```
 
-주요 플래그: `--retention 120s --capture 30s --pre-mb 32 --post-mb 32 --keyframe-every 2 --max-total-mb 1024 --control-token-file --seal --seal-mode auto --seal-hold-max 120s --materialize-quiet 60s --features trace_ingest,trace_trigger --trace-trigger-ms 1000`. 기본 정책 확인: `rewind agent --print-policy`
+주요 플래그: `--retention 120s --capture 30s --pre-mb 32 --post-mb 32 --keyframe-every 2 --max-total-mb 1024 --control-token-file --seal --seal-mode auto --seal-hold-max 120s --materialize-quiet 60s --features trace_ingest,trace_trigger,trace_waits --trace-trigger-ms 1000`. 기본 정책 확인: `rewind agent --print-policy`
 
 ## 문서
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Score one experiment Q run: REWIND's joined kernel waits vs the demo's ground truth.
 
-usage: q_eval.py RUN_DIR FAULT TID REP  -> one JSON line on stdout
+usage: q_eval.py RUN_DIR FAULT TID REP [FEATS]  -> one JSON line on stdout
 
 Ground truth per request (tracedemo, independent of REWIND's events):
   run_delay_ns  the worker thread's run-queue wait during the request (/proc/thread-self/schedstat)
@@ -14,6 +14,7 @@ import statistics
 import sys
 
 d, fault, tid, rep = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+feats = sys.argv[5] if len(sys.argv) > 5 else "base"
 MIN = 0.05  # same as tracejoin.MinExplained
 
 
@@ -37,7 +38,7 @@ def truth_dominant(t):
     return "cpu_wait" if cpu >= blk else "block_io"
 
 
-res = {"fault": fault, "tid": tid, "precision": "thread" if tid else "process", "rep": rep}
+res = {"fault": fault, "tid": tid, "precision": "thread" if tid else "process", "rep": rep, "feats": feats}
 tm = env(os.path.join(d, "times.env"))
 tp = os.path.join(d, "traces.json")
 try:
@@ -104,10 +105,13 @@ res["cpu_coverage"] = round(min(jc, tc) / tc, 3) if tc else None  # share of the
 res["cpu_excess_share"] = round(over / jc, 3) if jc else None  # share of the attributed wait that the span did not have
 fs = [s for s in f if truth[s["span_id"]]["kind"] == "fsync"]
 tb = sum(io_wait(truth[s["span_id"]]) for s in fs)
-jb = sum(s["kernel"]["block_io_ns"] for s in fs)
+jb = sum(max(s["kernel"]["block_io_ns"], s["kernel"].get("io_sleep_ns", 0)) for s in fs)  # I/O wait, as tracejoin.IOWaitNs
 res["fault_true_io_wait_ms"] = round(tb / 1e6, 1)
 res["fault_joined_block_ms"] = round(jb / 1e6, 1)
 res["block_coverage"] = round(jb / tb, 3) if tb else None
+jio = lambda s: max(s["kernel"]["block_io_ns"], s["kernel"].get("io_sleep_ns", 0))
+ob = sum(max(0, jio(s) - io_wait(truth[s["span_id"]])) for s in fs)
+res["io_excess_share"] = round(ob / jb, 3) if jb else None  # share of the attributed I/O wait the request did not have
 
 # Slow requests: longer than SLOW x the baseline median of their kind. For
 # each, REWIND's dominant cause vs the truth label (the larger real wait).

@@ -15,11 +15,17 @@ type Kernel struct {
 	BlockWaitNs int64 `json:"block_io_ns"`
 	SchedEvents int   `json:"sched_events"`
 	BlockIOs    int   `json:"block_ios"`
+	// IOSleepNs: time the thread slept uninterruptibly during the span
+	// (io_sleep events: only for processes the agent traces). Includes I/O
+	// that others issued for it (journal commit for an fsync), which
+	// BlockWaitNs misses; the two overlap, so I/O wait = max of them.
+	IOSleepNs int64 `json:"io_sleep_ns,omitempty"`
+	IOSleeps  int   `json:"io_sleeps,omitempty"`
 	// Precision: thread (span has thread.id), process (process.pid only:
 	// every request the process serves at the time shares these waits), none
 	// (no pid, or the span came from another host)
 	Precision string `json:"precision"`
-	// Explained: (cpu wait + block i/o) / span duration, capped at 1. Waits
+	// Explained: (cpu wait + I/O wait) / span duration, capped at 1. Waits
 	// overlap (several threads, parallel I/O), so per process this is an
 	// upper bound, not a breakdown.
 	Explained float64 `json:"explained"`
@@ -28,9 +34,13 @@ type Kernel struct {
 	Note     string `json:"note,omitempty"`
 }
 
+// IOWaitNs: the span's I/O wait, block I/O and uninterruptible sleep
+// overlapping (the thread sleeps while its own request is in flight).
+func (k Kernel) IOWaitNs() int64 { return max(k.BlockWaitNs, k.IOSleepNs) }
+
 // kernelPID: the pid kernel events carry for this span's process. Without
 // a resolved HostPID the span's own pid is used (same pid namespace).
-func (s Span) kernelPID() uint32 {
+func (s Span) KernelPID() uint32 {
 	if s.HostPID != 0 {
 		return s.HostPID
 	}
@@ -77,7 +87,7 @@ func Join(spans []Span, host string, each func(func(event.Record)), wall func(mo
 	for i, sp := range spans {
 		out[i] = Joined{Span: sp}
 		k := &out[i].Kernel
-		pid := sp.kernelPID()
+		pid := sp.KernelPID()
 		switch {
 		case sp.Host != "" && host != "" && sp.Host != host:
 			k.Precision, k.Note = "none", "span from another host"
@@ -107,7 +117,7 @@ func Join(spans []Span, host string, each func(func(event.Record)), wall func(mo
 			}
 			var length int64
 			switch r.Type() {
-			case event.TypeSched:
+			case event.TypeSched, event.TypeIOSleep:
 				length = int64(r.SchedDelayNs())
 			case event.TypeBlock:
 				length = int64(r.BlockLatencyNs())
@@ -129,10 +139,14 @@ func Join(spans []Span, host string, each func(func(event.Record)), wall func(mo
 				if ov <= 0 {
 					continue
 				}
-				if r.Type() == event.TypeSched {
+				switch r.Type() {
+				case event.TypeSched:
 					out[j].Kernel.CPUWaitNs += ov
 					out[j].Kernel.SchedEvents++
-				} else {
+				case event.TypeIOSleep:
+					out[j].Kernel.IOSleepNs += ov
+					out[j].Kernel.IOSleeps++
+				default:
 					out[j].Kernel.BlockWaitNs += ov
 					out[j].Kernel.BlockIOs++
 				}
@@ -146,13 +160,14 @@ func Join(spans []Span, host string, each func(func(event.Record)), wall func(mo
 			continue
 		}
 		d := out[i].DurationNs()
+		io := k.IOWaitNs()
 		if d > 0 {
-			k.Explained = min(1, float64(k.CPUWaitNs+k.BlockWaitNs)/float64(d))
+			k.Explained = min(1, float64(k.CPUWaitNs+io)/float64(d))
 		}
 		switch {
 		case k.Explained < MinExplained:
 			k.Dominant = "none"
-		case k.CPUWaitNs >= k.BlockWaitNs:
+		case k.CPUWaitNs >= io:
 			k.Dominant = "cpu_wait"
 		default:
 			k.Dominant = "block_io"
@@ -182,7 +197,7 @@ type Summary struct {
 
 func Summarize(j []Joined) Summary {
 	s := Summary{Spans: len(j), ByDominant: map[string]int{},
-		Note: "kernel waits overlapping each span, from the events REWIND kept (thresholded: a lower bound). precision=process means all concurrent requests of the process share the waits"}
+		Note: "kernel waits overlapping each span, from the events REWIND kept (thresholded: a lower bound, except for processes traced with trace_waits: run-queue waits >= 50 us and uninterruptible sleeps). precision=process means all concurrent requests of the process share the waits"}
 	for _, x := range j {
 		if x.Kernel.Precision != "none" {
 			s.Joined++

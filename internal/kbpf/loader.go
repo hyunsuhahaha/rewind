@@ -8,6 +8,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/btf"
@@ -76,6 +77,8 @@ type commonObjects struct {
 	Stats             *ebpf.Map     `ebpf:"stats"`
 	Hists             *ebpf.Map     `ebpf:"hists"`
 	RqInfos           *ebpf.Map     `ebpf:"rq_infos"`
+	Traced            *ebpf.Map     `ebpf:"traced"`
+	SleepStart        *ebpf.Map     `ebpf:"sleep_start"`
 	BlockRqInsert     *ebpf.Program `ebpf:"rw_block_rq_insert"`
 	BlockRqIssue      *ebpf.Program `ebpf:"rw_block_rq_issue"`
 	BlockRqComplete   *ebpf.Program `ebpf:"rw_block_rq_complete"`
@@ -110,6 +113,46 @@ type Kernel struct {
 	Backend string
 	// BackendNote explains an automatic choice or fallback.
 	BackendNote string
+
+	cfgMu   sync.Mutex
+	cfg     Config   // last policy config (SetConfig)
+	traced  []uint32 // traced tgids (SetTraced)
+	tracedM uint32   // traced_min_ns
+}
+
+// TracedMax: how many processes can be traced at once (RW_TRACED_MAX).
+const TracedMax = 64
+
+// SetTraced replaces the set of traced processes (kernel tgids): their
+// run-queue waits >= minNs are emitted whatever the policy thresholds, and
+// their uninterruptible sleeps become io_sleep events. Empty turns it off.
+func (k *Kernel) SetTraced(tgids []uint32, minNs uint32) error {
+	if len(tgids) > TracedMax {
+		tgids = tgids[:TracedMax]
+	}
+	k.cfgMu.Lock()
+	defer k.cfgMu.Unlock()
+	want := make(map[uint32]bool, len(tgids))
+	for _, t := range tgids {
+		want[t] = true
+		if err := k.objs.Traced.Update(t, uint32(1), ebpf.UpdateAny); err != nil {
+			return err
+		}
+	}
+	for _, t := range k.traced {
+		if !want[t] {
+			_ = k.objs.Traced.Delete(t)
+		}
+	}
+	k.traced = append(k.traced[:0], tgids...)
+	k.tracedM = minNs
+	return k.writeConfig()
+}
+
+func (k *Kernel) writeConfig() error {
+	c := k.cfg
+	c.TracedN, c.TracedMinNs = uint32(len(k.traced)), k.tracedM
+	return k.objs.RwCfg.Update(uint32(0), &c, ebpf.UpdateAny)
 }
 
 // tlsSafe reports whether task local storage may be used from scheduler
@@ -283,7 +326,10 @@ func (k *Kernel) Attach() (attached []string, failed map[string]error) {
 }
 
 func (k *Kernel) SetConfig(c Config) error {
-	return k.objs.RwCfg.Update(uint32(0), &c, ebpf.UpdateAny)
+	k.cfgMu.Lock()
+	defer k.cfgMu.Unlock()
+	k.cfg = c
+	return k.writeConfig()
 }
 
 // ReadStats reads every counter, one map lookup each: the result is not an
@@ -349,6 +395,7 @@ func (k *Kernel) MapMemory() map[string]uint64 {
 	for name, m := range map[string]*ebpf.Map{
 		"events": k.objs.Events, "rw_cfg": k.objs.RwCfg, "stats": k.objs.Stats,
 		"hists": k.objs.Hists, "sched_" + k.Backend: k.schedMap, "rq_infos": k.objs.RqInfos,
+		"traced": k.objs.Traced, "sleep_start": k.objs.SleepStart,
 	} {
 		out[name] = fdinfoMemlock(m.FD())
 	}
@@ -380,7 +427,7 @@ func (k *Kernel) Close() {
 			c.Close()
 		}
 	}
-	for _, c := range []interface{ Close() error }{k.objs.Events, k.objs.RwCfg, k.objs.Stats, k.objs.Hists, k.objs.RqInfos,
+	for _, c := range []interface{ Close() error }{k.objs.Events, k.objs.RwCfg, k.objs.Stats, k.objs.Hists, k.objs.RqInfos, k.objs.Traced, k.objs.SleepStart,
 		k.objs.BlockRqInsert, k.objs.BlockRqIssue, k.objs.BlockRqComplete, k.objs.TcpRetransmitSkb, k.objs.InetSockSetState} {
 		if c != nil {
 			c.Close()
