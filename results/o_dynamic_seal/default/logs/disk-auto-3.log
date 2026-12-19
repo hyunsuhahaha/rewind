@@ -1,0 +1,12 @@
+time=2026-12-19T17:53:11.252+09:00 level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-19T17:53:11.252+09:00 level=INFO msg="rewind agent running" listen=127.0.0.1:9190 bundles=/root/rw/o-run/b policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-19T17:53:46.475+09:00 level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-19T17:53:46.476+09:00 level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-19T17:53:46.476+09:00 level=INFO msg="incident started" id=4c346ded-9336-47dd-92be-4a7d78e9b9ea trigger=manual pre_events=785 pre_seconds=35.358654914 category=manual
+time=2026-12-19T17:53:46.476+09:00 level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-19T17:53:57.266+09:00 level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-19T17:53:57.317+09:00 level=INFO msg="seal held" id=4c346ded-9336-47dd-92be-4a7d78e9b9ea reason="disk saturated: hold in memory until the disk is calm (io_some=30% disk_util=0.99 queue=3.0 mem_some=0% cpu_some=1%)" max=2m0s
+time=2026-12-19T17:54:29.338+09:00 level=INFO msg="incident persisted" id=4c346ded-9336-47dd-92be-4a7d78e9b9ea state=sealed dir=/root/rw/o-run/b/sealed-incident-4c346ded-9336-47dd-92be-4a7d78e9b9ea.rwseal bytes=1917661 seconds=0.019730601 err=<nil>
+time=2026-12-19T17:54:29.338+09:00 level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-19T17:54:40.255+09:00 level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-19T17:54:50.372+09:00 level=INFO msg=materialized dir=/root/rw/o-run/b/incident-4c346ded-9336-47dd-92be-4a7d78e9b9ea seconds=0.116100659

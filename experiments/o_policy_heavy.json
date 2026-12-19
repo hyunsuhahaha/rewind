@@ -1,0 +1,6 @@
+{
+  "normal":   {"sched_threshold_us": 0, "sched_sample_n": 1, "block_threshold_us": 0, "block_sample_n": 1, "tcp_state_sample_1_in_n": 1},
+  "incident": {"manual": {"sched_threshold_us": 0, "sched_sample_n": 1, "block_threshold_us": 0, "block_sample_n": 1, "tcp_state_sample_1_in_n": 1}},
+  "max_events_per_sec_normal": 100000000,
+  "max_events_per_sec_incident": 100000000
+}
