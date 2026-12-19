@@ -141,7 +141,7 @@ curl -XPOST 127.0.0.1:9090/api/trigger -H 'Content-Type: application/json' -d '{
 ./bin/rewind console --agent node-a=http://10.0.0.11:9090,/etc/rewind/a.token
 ```
 
-주요 플래그: `--retention 120s --capture 30s --pre-mb 32 --post-mb 32 --keyframe-every 2 --max-total-mb 1024 --control-token-file --seal --materialize-quiet 60s`. 기본 정책 확인: `rewind agent --print-policy`
+주요 플래그: `--retention 120s --capture 30s --pre-mb 32 --post-mb 32 --keyframe-every 2 --max-total-mb 1024 --control-token-file --seal --seal-mode auto --seal-hold-max 120s --materialize-quiet 60s`. 기본 정책 확인: `rewind agent --print-policy`
 
 ## 문서
 
@@ -150,6 +150,7 @@ curl -XPOST 127.0.0.1:9090/api/trigger -H 'Content-Type: application/json' -d '{
 | [design.md](docs/design.md) | 설계와 트레이드오프 |
 | [state-snapshot.md](docs/state-snapshot.md) | 상태 키프레임·컴포넌트 설계, 결정마다 원본 벤치마크와 기각한 대안 |
 | [raw-seal.md](docs/raw-seal.md) | 장애 시점엔 원시 봉인, 번들 생성·분석은 나중에: 형식, 동등성, 비용 측정 |
+| [dynamic-seal.md](docs/dynamic-seal.md) | 측정된 압력으로 봉인 방식 선택: 디스크 포화 중엔 메모리 보관(디스크 쓰기 0), 메모리 압박엔 즉시 봉인 |
 | [research/poc-prior-art.md](docs/research/poc-prior-art.md) | PoC 선행연구 스터디: 가치 기반 보존·예측 압축, 자원 직교 관측, 트레이스×커널 증거 결합 (원 노트: `docs/research/notes/`) |
 | [console.md](docs/console.md) | 런타임 컨트롤, 플릿 콘솔, 보안 검토 |
 | [optimization.md](docs/optimization.md) | 관찰자 효과 감사와 스케줄러 hook 최적화 (전/후) |

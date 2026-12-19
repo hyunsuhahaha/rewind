@@ -82,7 +82,7 @@ Materialize 시점(셋 중 먼저 오는 것):
 
 ## 대가와 한계
 
-- **디스크 바이트**: 압축 없는 seal은 64 MiB를 씀(기존 32.8 MB의 약 2배). 디스크 포화 장애에서는 `--seal-compress`(19.9 MB, 기존보다 적음, CPU는 여전히 1/12)가 나음. 장애 유형에 따라 고르는 것은 후속 과제(자원 직교 관측, 선행연구 B)
+- **디스크 바이트**: 압축 없는 seal은 64 MiB를 씀(기존 32.8 MB의 약 2배). 디스크 포화 장애에서는 `--seal-compress`(19.9 MB, 기존보다 적음, CPU는 여전히 1/12)가 나음. 장애 유형에 따라 고르는 것은 [dynamic-seal.md](dynamic-seal.md)(기본값 auto: 디스크 포화 중엔 메모리 보관)
 - **materialize 메모리**: seal 파일 전체를 읽어 복원하므로 힙 피크가 기존 `Write`보다 큼(172 vs 104 MB, DEFLATE면 223 MB). 조용할 때·다른 머신에서 실행되는 전제지만, 메모리 제한이 빡빡한 DaemonSet(256 MiB)에서는 DEFLATE seal의 노드 위 materialize가 한도에 가까움 → 섹션 스트리밍·mmap으로 줄일 여지
 - **총량은 그대로**: materialize 비용은 기존 `Write`와 같음(같은 함수). 바뀐 것은 언제·어디서 하느냐
 - **증거가 사람에게 보이는 시점**: 백그라운드 materialize 전까지 대시보드 목록에는 `sealed`로만 보이고 원인 후보가 없음. 열면 그 자리에서 materialize(이번 입력 기준 약 4 s)
