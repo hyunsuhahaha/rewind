@@ -286,19 +286,43 @@ func (k *Kernel) SetConfig(c Config) error {
 	return k.objs.RwCfg.Update(uint32(0), &c, ebpf.UpdateAny)
 }
 
+// ReadStats reads every counter, one map lookup each: the result is not an
+// atomic snapshot. The order makes it consistent where it matters: every
+// event increments SEEN before its outcome (filtered, sampled out, emitted,
+// lost), so outcomes are read first and SEEN last. An outcome that is
+// already counted then has its SEEN counted too, and emitted <= seen holds
+// for the cumulative values of every snapshot (bundle.Verify relies on it).
+// Interval deltas still carry the few events that ran between the lookups
+// (+-8 per second measured at ~60k sched events/s).
 func (k *Kernel) ReadStats() (Stats, error) {
 	var s Stats
 	vals := make([]uint64, k.ncpu)
-	for i := 0; i < StMax; i++ {
+	read := func(i int) error {
 		if err := k.objs.Stats.Lookup(uint32(i), &vals); err != nil {
-			return s, err
+			return err
 		}
 		for _, v := range vals {
 			s[i] += v
 		}
+		return nil
+	}
+	for i := 0; i < StMax; i++ {
+		if isSeen(i) {
+			continue
+		}
+		if err := read(i); err != nil {
+			return s, err
+		}
+	}
+	for src := 0; src < SrcMax; src++ {
+		if err := read(src*StPerSrc + StSeen); err != nil {
+			return s, err
+		}
 	}
 	return s, nil
 }
+
+func isSeen(i int) bool { return i < SrcMax*StPerSrc && i%StPerSrc == StSeen }
 
 func (k *Kernel) ReadHists() (Hists, error) {
 	var h Hists

@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"rewind/internal/event"
+	"rewind/internal/sampler"
 )
 
 var idRe = regexp.MustCompile(`^[0-9a-f-]{36}$`)
@@ -248,17 +249,10 @@ func Verify(dir string) VerifyResult {
 		add("window:"+phase.file, outOfWindow == 0, fmt.Sprintf("%d events outside [from,to]", outOfWindow))
 		add("order:"+phase.file, unsorted == 0, fmt.Sprintf("%d out-of-order events", unsorted))
 	}
-	// aggregate consistency: every emitted event in an interval was "seen";
-	// raw sched events above the threshold must not exceed the histogram count.
+	// aggregate consistency: no event is emitted without being seen.
 	if met, err := ReadMetrics(dir); err == nil {
-		var seen, emitted uint64
-		for _, s := range met.Samples {
-			for _, d := range s.Sources {
-				seen += d.Seen
-				emitted += d.Emitted
-			}
-		}
-		add("aggregate:emitted<=seen", emitted <= seen, fmt.Sprintf("emitted=%d seen=%d (per-second kernel counters)", emitted, seen))
+		ok, detail := emittedWithinSeen(met.Samples)
+		add("aggregate:emitted<=seen", ok, detail)
 	}
 	return r
 }
@@ -296,4 +290,49 @@ func Export(dir string, w io.Writer) error {
 		return err
 	}
 	return gz.Close()
+}
+
+// emittedWithinSeen checks emitted <= seen on the kernel counters.
+//
+// Samples carry cumulative counters (seen_total, emitted_total) read so that
+// the inequality is exact in every sample (kbpf.ReadStats): any violation is
+// a real accounting error. Older bundles have only the per-interval deltas.
+// Their window sums are off by the events that ran between two map lookups
+// at the window edges (seen and emitted are read separately), which made
+// this check fail by 1-18 events in ~1M when every event is emitted
+// (experiment O). For those the sum may exceed seen by at most twice the
+// largest per-sample excess, and the detail says the check is approximate.
+func emittedWithinSeen(samples []sampler.Sample) (bool, string) {
+	var seen, emitted uint64
+	var maxExcess uint64
+	exact, bad, checked := false, 0, 0
+	worst := ""
+	for _, s := range samples {
+		var sampleExcess uint64
+		for name, d := range s.Sources {
+			seen += d.Seen
+			emitted += d.Emitted
+			if d.Emitted > d.Seen {
+				sampleExcess += d.Emitted - d.Seen
+			}
+			if d.SeenTotal == 0 && d.EmittedTotal == 0 {
+				continue
+			}
+			exact = true
+			checked++
+			if d.EmittedTotal > d.SeenTotal {
+				bad++
+				if worst == "" {
+					worst = fmt.Sprintf("; first at %s ts=%d: emitted_total=%d seen_total=%d", name, s.TsMonoNs, d.EmittedTotal, d.SeenTotal)
+				}
+			}
+		}
+		maxExcess = max(maxExcess, sampleExcess)
+	}
+	if exact {
+		return bad == 0, fmt.Sprintf("cumulative kernel counters: %d of %d source samples with emitted > seen%s (window deltas: emitted=%d seen=%d)", bad, checked, worst, emitted, seen)
+	}
+	allow := 2 * maxExcess
+	ok := emitted <= seen+allow
+	return ok, fmt.Sprintf("emitted=%d seen=%d (per-second deltas, older bundle without cumulative counters: approximate, edge allowance %d)", emitted, seen, allow)
 }
