@@ -66,26 +66,29 @@ type Options struct {
 	// SchedBackend selects how wait-start timestamps are kept:
 	// "auto" (default), "tls" (task local storage) or "lru" (LRU hash).
 	SchedBackend string
+	// SchedClock selects the clock for run-queue waits: "auto" (default:
+	// rq when the clocksource is slow to read), "ktime" or "rq".
+	SchedClock string
 }
 
 // Subsets of the generated objects: LoadAndAssign only loads what the target
 // struct references, so the unused scheduler backend is never loaded (it may
 // not even verify on an older kernel).
 type commonObjects struct {
-	Events            *ebpf.Map     `ebpf:"events"`
-	RwCfg             *ebpf.Map     `ebpf:"rw_cfg"`
-	Stats             *ebpf.Map     `ebpf:"stats"`
-	Hists             *ebpf.Map     `ebpf:"hists"`
-	RqInfos           *ebpf.Map     `ebpf:"rq_infos"`
-	Traced            *ebpf.Map     `ebpf:"traced"`
-	SleepStart        *ebpf.Map     `ebpf:"sleep_start"`
-	Wrings            *ebpf.Map     `ebpf:"wrings"`
-	WringZero         *ebpf.Map     `ebpf:"wring_zero"`
-	BlockRqInsert     *ebpf.Program `ebpf:"rw_block_rq_insert"`
-	BlockRqIssue      *ebpf.Program `ebpf:"rw_block_rq_issue"`
-	BlockRqComplete   *ebpf.Program `ebpf:"rw_block_rq_complete"`
-	TcpRetransmitSkb  *ebpf.Program `ebpf:"rw_tcp_retransmit_skb"`
-	InetSockSetState  *ebpf.Program `ebpf:"rw_inet_sock_set_state"`
+	Events           *ebpf.Map     `ebpf:"events"`
+	RwCfg            *ebpf.Map     `ebpf:"rw_cfg"`
+	Stats            *ebpf.Map     `ebpf:"stats"`
+	Hists            *ebpf.Map     `ebpf:"hists"`
+	RqInfos          *ebpf.Map     `ebpf:"rq_infos"`
+	Traced           *ebpf.Map     `ebpf:"traced"`
+	SleepStart       *ebpf.Map     `ebpf:"sleep_start"`
+	Wrings           *ebpf.Map     `ebpf:"wrings"`
+	WringZero        *ebpf.Map     `ebpf:"wring_zero"`
+	BlockRqInsert    *ebpf.Program `ebpf:"rw_block_rq_insert"`
+	BlockRqIssue     *ebpf.Program `ebpf:"rw_block_rq_issue"`
+	BlockRqComplete  *ebpf.Program `ebpf:"rw_block_rq_complete"`
+	TcpRetransmitSkb *ebpf.Program `ebpf:"rw_tcp_retransmit_skb"`
+	InetSockSetState *ebpf.Program `ebpf:"rw_inet_sock_set_state"`
 }
 
 type lruSched struct {
@@ -115,6 +118,10 @@ type Kernel struct {
 	Backend string
 	// BackendNote explains an automatic choice or fallback.
 	BackendNote string
+	// SchedClock is the clock run-queue waits are timed with ("ktime" or
+	// "rq"); SchedClockNote says why.
+	SchedClock     string
+	SchedClockNote string
 
 	cfgMu   sync.Mutex
 	cfg     Config   // last policy config (SetConfig)
@@ -215,7 +222,63 @@ func (k *Kernel) writeConfig() error {
 	if k.tracedR {
 		c.TracedRing = 1
 	}
+	if k.SchedClock == "rq" {
+		c.SchedRqclock = 1
+	}
 	return k.objs.RwCfg.Update(uint32(0), &c, ebpf.UpdateAny)
+}
+
+// clocksources that are read without leaving the CPU (TSC or a paravirt
+// page/counter, readable from the vDSO). Anything else (acpi_pm, hpet,
+// hyperv_clocksource_msr, jiffies) traps or does port/MMIO I/O on every
+// read, which a VM turns into an exit.
+var fastClocksources = map[string]bool{"tsc": true, "tsc-early": true, "kvm-clock": true,
+	"hyperv_clocksource_tsc_page": true, "arch_sys_counter": true, "xen": true}
+
+const clocksourcePath = "/sys/devices/system/clocksource/clocksource0/current_clocksource"
+
+func pickSchedClock(want string) (string, string, error) {
+	cs := "unknown"
+	if b, err := os.ReadFile(clocksourcePath); err == nil {
+		cs = strings.TrimSpace(string(b))
+	}
+	switch want {
+	case "", "auto":
+		if fastClocksources[cs] {
+			return "ktime", "clocksource " + cs, nil
+		}
+		if ok, why := rqClockOK(); !ok {
+			return "ktime", "clocksource " + cs + " is slow to read, but " + why, nil
+		}
+		return "rq", "clocksource " + cs + " is slow to read: run-queue waits use the scheduler's rq clock", nil
+	case "ktime":
+		return "ktime", "set by flag (clocksource " + cs + ")", nil
+	case "rq":
+		if ok, why := rqClockOK(); !ok {
+			return "", "", fmt.Errorf("sched clock rq: %s", why)
+		}
+		return "rq", "set by flag (clocksource " + cs + ")", nil
+	}
+	return "", "", fmt.Errorf("unknown sched clock %q (auto|ktime|rq)", want)
+}
+
+// rqClockOK: the rq clock is reached through cfs_rq->rq, which exists only
+// with CONFIG_FAIR_GROUP_SCHED (cgroup CPU control; every distro kernel).
+func rqClockOK() (bool, string) {
+	spec, err := btf.LoadKernelSpec()
+	if err != nil {
+		return false, "kernel BTF: " + err.Error()
+	}
+	var cfs *btf.Struct
+	if err := spec.TypeByName("cfs_rq", &cfs); err != nil {
+		return false, "no struct cfs_rq in kernel BTF"
+	}
+	for _, m := range cfs.Members {
+		if m.Name == "rq" {
+			return true, ""
+		}
+	}
+	return false, "cfs_rq has no rq pointer (CONFIG_FAIR_GROUP_SCHED off)"
 }
 
 // tlsSafe reports whether task local storage may be used from scheduler
@@ -310,6 +373,10 @@ func Load(opts Options) (*Kernel, error) {
 		return nil, err
 	}
 	k.Backend, k.BackendNote = backend, note
+	if k.SchedClock, k.SchedClockNote, err = pickSchedClock(opts.SchedClock); err != nil {
+		k.Close()
+		return nil, err
+	}
 	n, err := ebpf.PossibleCPU()
 	if err != nil {
 		k.Close()

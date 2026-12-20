@@ -78,6 +78,7 @@ func agent(args []string, log *slog.Logger) int {
 	readTokenFile := fs.String("read-token-file", "", "file holding the bearer token required from non-loopback clients to read the API, dashboard and metrics (/readyz stays open)")
 	policyPath := fs.String("policy", "", "capture policy JSON (defaults built in)")
 	ringMB := fs.Int("ringbuf-mb", 8, "BPF ring buffer size (MiB, power of two)")
+	schedClock := fs.String("sched-clock", "auto", "clock for run-queue waits: auto (rq when the clocksource is slow to read, e.g. acpi_pm in a VM)|ktime|rq (the scheduler's rq clock)")
 	schedBackend := fs.String("sched-backend", "auto", "wait-start storage for sched hooks: auto|tls (task storage, kernel>=6.2)|lru")
 	preMB := fs.Int("pre-mb", 32, "pre-incident rolling buffer budget (MiB)")
 	postMB := fs.Int("post-mb", 32, "post-incident buffer budget (MiB)")
@@ -159,7 +160,7 @@ func agent(args []string, log *slog.Logger) int {
 		return 1
 	}
 	rec, err := capture.New(capture.Config{AgentVersion: version, Policy: pol, Rolling: rc, Limits: lim,
-		RingBufBytes: uint32(*ringMB) << 20, SchedBackend: *schedBackend, ContinuousDump: *dump, DisableTriggers: *noAuto,
+		RingBufBytes: uint32(*ringMB) << 20, SchedBackend: *schedBackend, SchedClock: *schedClock, ContinuousDump: *dump, DisableTriggers: *noAuto,
 		Keyframes: capture.KeyframeConfig{Enabled: *kfOn && *dump == "", Method: *kfMethod, HostNetNSOnly: *kfHostNS, EveryNormal: *kfEvery, EveryCapture: *kfEveryCap,
 			MaxBytes: *kfMB << 20, Delta: *kfDelta, MemDelta: *kfMemDelta},
 		Seal: capture.SealConfig{Enabled: *seal && *dump == "", Mode: *sealMode, Compress: *sealCompress, HoldMax: *sealHold,

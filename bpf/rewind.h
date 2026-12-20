@@ -151,7 +151,11 @@ struct rw_config {
 	__u32 traced_n;         /* entries in `traced`; 0 skips every lookup */
 	__u32 traced_min_ns;
 	__u32 traced_ring;      /* 1: traced waits go to `wrings`, not to the event ring buffer */
-	__u32 _pad2;
+	/* 1: time run-queue waits with the scheduler's own rq clock
+	 * (sched_clock) instead of bpf_ktime_get_ns(). bpf_ktime_get_ns() reads
+	 * the clocksource; a slow one (acpi_pm, hpet: VMs without a usable TSC)
+	 * costs microseconds per read, paid on every switch and wakeup. */
+	__u32 sched_rqclock;
 };
 
 struct rw_hist {

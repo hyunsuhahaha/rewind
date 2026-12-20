@@ -36,7 +36,7 @@ type rewindRwConfig struct {
 	TracedN         uint32
 	TracedMinNs     uint32
 	TracedRing      uint32
-	_               [4]byte
+	SchedRqclock    uint32
 }
 
 type rewindRwHist struct{ Slots [32]uint64 }

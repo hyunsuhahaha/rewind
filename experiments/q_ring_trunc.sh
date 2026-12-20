@@ -7,6 +7,7 @@
 # start and the batch's arrival, the start of the span is gone.
 # Knobs, under steady CPU contention (4 x nproc busy loops) for the whole run:
 #   export  the app's span export interval (OTel BatchSpanProcessor default 5 s)
+# AGENT_ARGS: extra agent flags (e.g. "--sched-clock rq")
 # DRAIN: --trace-waits-drain (default 1s: the agent copies the rings every
 # second; 0: rings are read only when spans arrive, as in round 4)
 #   fsyncs  write+fsync rounds per fsync request (tracedemo -fsync-n): each
@@ -29,7 +30,7 @@ mkdir -p "$OUT"
 for rep in $(seq "$REPS"); do for sl in $FSYNCS; do for e in $EXPORTS; do
   name="fsyncs${sl}-export${e}s-$rep"; rm -rf "$D"; sync; sleep 3; mkdir -p "$D/b" "$D/demo"
   "$BIN" agent --bundle-dir "$D/b" --listen 127.0.0.1:$PORT --capture 5s --no-auto-trigger \
-    --features trace_ingest,trace_waits --trace-waits-mode ring --trace-waits-drain "$DRAIN" > "$D/agent.log" 2>&1 &
+    --features trace_ingest,trace_waits --trace-waits-mode ring --trace-waits-drain "$DRAIN" ${AGENT_ARGS:-} > "$D/agent.log" 2>&1 &
   apid=$!
   for _ in $(seq 40); do curl -sf $API/api/status >/dev/null && break; sleep 0.5; done
   sleep 3

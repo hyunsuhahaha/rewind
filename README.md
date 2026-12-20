@@ -2,7 +2,7 @@
 <p align="center"><b>장애 당시의 노드 상황을 사후에 재현하기 위한 eBPF 기반 기록기</b><br>
 평상시 커널 안 집계 위주로 상시 실행 · 장애 감지 시 전후의 커널 이벤트와 프로세스·소켓·cgroup 상태 보존<br>
 장애 중엔 증거를 얼려 두고, 끝난 뒤에 풀어서 분석. 기록하느라 장애를 키우지 않음 (<a href="#장애-중엔-얼려-두고-끝난-뒤에-푼다-raw-seal">raw seal</a>)<br>
-<sub>상시 비용은 환경에 크게 좌우됨: WSL2 p95 +6.4%, VirtualBox k3s VM 처리량 −58% (아래 관측 오버헤드)</sub></p>
+<sub>상시 비용은 환경에 크게 좌우됨: WSL2 p95 +6.4%, VirtualBox k3s VM 처리량 −58% (아래 관측 오버헤드). 그 VM은 시계 장치가 느린 acpi_pm이었고, 시계 장치가 느리면 스케줄러 hook이 run queue 시계를 쓰도록 고쳤음(WSL 재현에서 커널 비용 −67%, VM 재측정 전: <a href="docs/clocksource.md">clocksource.md</a>)</sub></p>
 
 <p align="center">
   <img src="docs/img/rewind.gif" alt="장애 구간을 되감으며 소켓·프로세스 테이블을 재구성하는 화면" width="900"><br>

@@ -1,0 +1,1 @@
+{"held": 7247, "capacity": 100000, "received": 7247, "dropped": 0, "traced_pids": [15926], "wait_rings": {"threads": 19, "full": 10, "history_min_s": 6.67, "history_median_s": 24.66}, "wait_store": {"threads": 19, "waits": 24005, "bytes": 384080, "drains": 87, "lost": 0, "dropped": 0, "last_drain_us": 224}}

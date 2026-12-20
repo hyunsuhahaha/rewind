@@ -1,0 +1,2 @@
+time=2026-12-20T23:28:28.064+09:00 level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-20T23:28:28.065+09:00 level=INFO msg="rewind agent running" listen=127.0.0.1:9297 bundles=/var/tmp/rewind-r policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false

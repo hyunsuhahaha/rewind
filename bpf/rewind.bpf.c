@@ -288,6 +288,34 @@ static __always_inline struct rw_event *reserve(int src)
 #define TASK_UNINTERRUPTIBLE 0x2
 #define TASK_NOLOAD 0x400
 
+/* Clock for run-queue waits. ktime mode: CLOCK_MONOTONIC. rq-clock mode:
+ * the clock of the run queue t is on (t was just enqueued there, or is
+ * being switched there), which the scheduler updated under the rq lock
+ * moments ago: a plain memory read. Needs cfs_rq->rq (CONFIG_FAIR_GROUP_SCHED,
+ * set for tasks of every class); without it the agent keeps ktime mode.
+ * Returns 0 when there is no clock (the caller skips the measurement).
+ * The two bases are not comparable: waits are only ever start/end pairs of
+ * one base, and event timestamps are always read with bpf_ktime_get_ns(). */
+static __always_inline __u64 sched_now(struct rw_config *c, struct task_struct *t)
+{
+	if (!c->sched_rqclock)
+		return bpf_ktime_get_ns();
+	/* tp_btf: direct BTF pointer loads (no probe-read helper calls) */
+	struct cfs_rq *cr = t->se.cfs_rq;
+	if (!cr)
+		return 0;
+	struct rq *rq = cr->rq;
+	if (!rq)
+		return 0;
+	return rq->clock;
+}
+
+/* event timestamp for a wait measured as now (sched_now base) */
+static __always_inline __u64 sched_mono(struct rw_config *c, __u64 now)
+{
+	return c->sched_rqclock ? bpf_ktime_get_ns() : now;
+}
+
 static __always_inline int is_traced(struct rw_config *c, struct task_struct *t)
 {
 	if (!c->traced_n)
@@ -384,12 +412,12 @@ static __always_inline void sleep_end(struct rw_config *c, struct task_struct *p
 	stat_inc(RW_SRC_SCHED * RW_ST_PER_SRC + RW_ST_EMITTED);
 }
 
-static __always_inline void sched_enqueue(struct task_struct *p, __u32 kind)
+static __always_inline void sched_enqueue(__u64 now, struct task_struct *p, __u32 kind)
 {
 	__u32 tid = BPF_CORE_READ(p, pid);
-	if (!tid)
+	if (!tid || !now)
 		return;
-	struct sched_start v = { .ts = bpf_ktime_get_ns(), .kind = kind };
+	struct sched_start v = { .ts = now, .kind = kind };
 	/* overwrite: a duplicate wakeup restarts the wait from the latest enqueue */
 	bpf_map_update_elem(&sched_start, &tid, &v, BPF_ANY);
 }
@@ -401,7 +429,7 @@ int BPF_PROG(rw_sched_wakeup, struct task_struct *p)
 	if (!enabled(c, RW_SRC_SCHED))
 		return 0;
 	sleep_end(c, p);
-	sched_enqueue(p, RW_SCHED_WAKEUP);
+	sched_enqueue(sched_now(c, p), p, RW_SCHED_WAKEUP);
 	return 0;
 }
 
@@ -411,7 +439,7 @@ int BPF_PROG(rw_sched_wakeup_new, struct task_struct *p)
 	struct rw_config *c = cfg();
 	if (!enabled(c, RW_SRC_SCHED))
 		return 0;
-	sched_enqueue(p, RW_SCHED_WAKEUP_NEW);
+	sched_enqueue(sched_now(c, p), p, RW_SCHED_WAKEUP_NEW);
 	return 0;
 }
 
@@ -453,7 +481,7 @@ static __always_inline void sched_measured(struct rw_config *c, struct task_stru
 	if (traced && c->traced_ring) {
 		if (!have_ids)
 			tgid = BPF_CORE_READ(next, tgid);
-		wring_add(tid, tgid, now, delta, RW_WAIT_RUNQ);
+		wring_add(tid, tgid, sched_mono(c, now), delta, RW_WAIT_RUNQ);
 		traced = 0;
 	}
 	if (!(traced && delta < c->sched_thresh_ns) &&
@@ -467,7 +495,7 @@ static __always_inline void sched_measured(struct rw_config *c, struct task_stru
 		tgid = BPF_CORE_READ(next, tgid);
 		cgid = task_cgroup_id(next);
 	}
-	e->ts_ns = now;
+	e->ts_ns = sched_mono(c, now);
 	e->cgroup_id = cgid;
 	e->task_start_ns = BPF_CORE_READ(next, group_leader, start_time);
 	e->type = RW_EV_SCHED_LATENCY;
@@ -492,19 +520,21 @@ int BPF_PROG(rw_sched_switch, bool preempt, struct task_struct *prev, struct tas
 	/* prev is still runnable -> it goes back to the run queue and waits again.
 	 * A preempted task stays on the run queue even if it had already set a
 	 * sleeping state (set_current_state() before schedule()). */
+	/* one clock read per switch: prev's re-enqueue and next's wait end
+	 * happen at the same instant on the same rq */
+	__u64 now = sched_now(c, prev);
 	long pstate = task_state(prev);
 	if (preempt || pstate == TASK_RUNNING)
-		sched_enqueue(prev, RW_SCHED_PREEMPT);
+		sched_enqueue(now, prev, RW_SCHED_PREEMPT);
 	else
 		sleep_begin(c, prev, pstate);
 
 	__u32 tid = BPF_CORE_READ(next, pid);
-	if (!tid)
+	if (!tid || !now)
 		return 0;
 	struct sched_start *st = bpf_map_lookup_elem(&sched_start, &tid);
 	if (!st)
 		return 0;
-	__u64 now = bpf_ktime_get_ns();
 	__u64 start = st->ts;
 	__u32 kind = st->kind;
 	bpf_map_delete_elem(&sched_start, &tid);
@@ -514,15 +544,15 @@ int BPF_PROG(rw_sched_switch, bool preempt, struct task_struct *prev, struct tas
 
 /* ---- task-local-storage backend ---- */
 
-static __always_inline void sched_enqueue_tls(struct task_struct *p, __u32 kind)
+static __always_inline void sched_enqueue_tls(__u64 now, struct task_struct *p, __u32 kind)
 {
-	if (!p->pid) /* idle task */
+	if (!p->pid || !now) /* idle task / no clock */
 		return;
 	struct sched_start *st = bpf_task_storage_get(&sched_tls, p, 0, BPF_LOCAL_STORAGE_GET_F_CREATE);
 	if (!st)
 		return;
 	/* overwrite: a duplicate wakeup restarts the wait from the latest enqueue */
-	st->ts = bpf_ktime_get_ns();
+	st->ts = now;
 	st->kind = kind;
 }
 
@@ -533,7 +563,7 @@ int BPF_PROG(rw_sched_wakeup_t, struct task_struct *p)
 	if (!enabled(c, RW_SRC_SCHED))
 		return 0;
 	sleep_end(c, p);
-	sched_enqueue_tls(p, RW_SCHED_WAKEUP);
+	sched_enqueue_tls(sched_now(c, p), p, RW_SCHED_WAKEUP);
 	return 0;
 }
 
@@ -543,7 +573,7 @@ int BPF_PROG(rw_sched_wakeup_new_t, struct task_struct *p)
 	struct rw_config *c = cfg();
 	if (!enabled(c, RW_SRC_SCHED))
 		return 0;
-	sched_enqueue_tls(p, RW_SCHED_WAKEUP_NEW);
+	sched_enqueue_tls(sched_now(c, p), p, RW_SCHED_WAKEUP_NEW);
 	return 0;
 }
 
@@ -554,19 +584,19 @@ int BPF_PROG(rw_sched_switch_t, bool preempt, struct task_struct *prev, struct t
 	if (!enabled(c, RW_SRC_SCHED))
 		return 0;
 
+	__u64 now = sched_now(c, prev); /* one read per switch, see rw_sched_switch */
 	if (preempt || prev->__state == TASK_RUNNING)
-		sched_enqueue_tls(prev, RW_SCHED_PREEMPT);
+		sched_enqueue_tls(now, prev, RW_SCHED_PREEMPT);
 	else
 		sleep_begin(c, prev, prev->__state);
 
 	__u32 tid = next->pid;
-	if (!tid)
+	if (!tid || !now)
 		return 0;
 	/* no CREATE: a task we never saw enqueued has nothing to measure */
 	struct sched_start *st = bpf_task_storage_get(&sched_tls, next, 0, 0);
 	if (!st || !st->ts)
 		return 0;
-	__u64 now = bpf_ktime_get_ns();
 	__u64 start = st->ts;
 	__u32 kind = st->kind;
 	st->ts = 0; /* consumed (instead of a map delete) */
