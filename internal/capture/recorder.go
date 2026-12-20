@@ -56,6 +56,7 @@ type Config struct {
 	Limits       bundle.Limits
 	RingBufBytes uint32
 	SchedBackend string
+	SchedClock   string
 	// ContinuousDump, if set, switches to the comparison baseline: record all
 	// events continuously to this gzip'd JSONL file (no incidents).
 	ContinuousDump string
@@ -290,7 +291,7 @@ type keyframeCost struct {
 }
 
 func New(cfg Config, log *slog.Logger) (*Recorder, error) {
-	k, err := kbpf.Load(kbpf.Options{RingBufBytes: cfg.RingBufBytes, SchedBackend: cfg.SchedBackend})
+	k, err := kbpf.Load(kbpf.Options{RingBufBytes: cfg.RingBufBytes, SchedBackend: cfg.SchedBackend, SchedClock: cfg.SchedClock})
 	if err != nil {
 		return nil, err
 	}
@@ -1255,6 +1256,8 @@ type Status struct {
 	TriggerRules     []trigger.RuleStatus `json:"trigger_rules"`
 	SchedBackend     string               `json:"sched_backend"`
 	SchedBackendNote string               `json:"sched_backend_note,omitempty"`
+	SchedClock       string               `json:"sched_clock"`
+	SchedClockNote   string               `json:"sched_clock_note,omitempty"`
 	// procfs reads that failed per source; the affected signal is invalid
 	// for that tick (see sampler.Sample.Invalid)
 	SamplerReadErrors map[string]uint64     `json:"sampler_read_errors,omitempty"`
@@ -1361,7 +1364,7 @@ func (r *Recorder) Status() Status {
 	s := Status{State: r.state, Mode: mode, GovernorLevel: r.govLevel, Node: r.node, Rolling: r.buf.Stats(),
 		Collection:    health,
 		TriggerCounts: map[string]uint64{}, AttachedHooks: r.attached, FailedHooks: r.attachFailed,
-		SchedBackend: r.k.Backend, SchedBackendNote: r.k.BackendNote,
+		SchedBackend: r.k.Backend, SchedBackendNote: r.k.BackendNote, SchedClock: r.k.SchedClock, SchedClockNote: r.k.SchedClockNote,
 		MapMemory: r.k.MapMemory(), Received: r.received.Load(), QueueDropped: r.queueDropped.Load(), Policy: r.cfg.Policy,
 		TriggerRules: r.trg.Status(), SamplerReadErrors: r.smp.ReadErrors()}
 	now := event.MonoNow()
