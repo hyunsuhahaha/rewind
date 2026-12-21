@@ -1,0 +1,17 @@
+ok  	rewind/internal/analysis	0.032s
+ok  	rewind/internal/api	0.255s
+ok  	rewind/internal/bundle	1.932s
+ok  	rewind/internal/capture	0.119s
+ok  	rewind/internal/console	0.039s
+ok  	rewind/internal/kbpf	0.021s
+ok  	rewind/internal/rolling	0.029s
+ok  	rewind/internal/sampler	0.014s
+ok  	rewind/internal/snapshot	0.107s
+ok  	rewind/internal/tracejoin	0.020s
+ok  	rewind/internal/trigger	0.035s
+--- PASS: TestKernelRingSampledAndFull (1.88s)
+ok  	rewind/internal/kbpf	1.892s
+ok  	rewind/internal/capture	1.119s
+ok  	rewind/internal/rolling	1.039s
+ok  	rewind/internal/kbpf	1.041s
+6.18.33.2-microsoft-standard-WSL2

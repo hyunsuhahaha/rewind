@@ -40,6 +40,40 @@ struct {
 	__type(value, struct rw_config);
 } rw_cfg SEC(".maps");
 
+#ifdef RW_KRING
+/* Kernel history ring: the alternative to streaming every kept event to
+ * user space. Layout of the inner array, indexed by
+ *   (bank * ncpu + cpu) * slots + (head % slots)
+ * Each CPU overwrites its own sub-ring of the active bank; the agent freezes
+ * a bank by switching writers to the other one and reads it through mmap.
+ * The inner array lives behind an array-of-maps so the agent can replace it
+ * with one of another size without reloading the programs (BPF_F_INNER_MAP:
+ * inner maps may differ in max_entries). Sized by the loader; empty until the
+ * agent installs one. */
+struct kr_inner {
+	__uint(type, BPF_MAP_TYPE_ARRAY);
+	__uint(map_flags, BPF_F_MMAPABLE | BPF_F_INNER_MAP);
+	__uint(max_entries, 1);
+	__uint(key_size, sizeof(__u32));
+	__uint(value_size, sizeof(struct rw_event));
+};
+
+struct {
+	__uint(type, BPF_MAP_TYPE_ARRAY_OF_MAPS);
+	__uint(max_entries, 1);
+	__type(key, __u32);
+	__array(values, struct kr_inner);
+} kr_rings SEC(".maps");
+
+/* index bank * ncpu + cpu; resized by the loader to 2 * possible CPUs */
+struct {
+	__uint(type, BPF_MAP_TYPE_ARRAY);
+	__uint(max_entries, 2);
+	__type(key, __u32);
+	__type(value, struct rw_kr_head);
+} kr_heads SEC(".maps");
+#endif
+
 struct {
 	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
 	__uint(max_entries, RW_ST_MAX);
@@ -206,9 +240,15 @@ static __always_inline void hist_add(__u32 key, __u64 ns)
 }
 
 /* policy decision for threshold-based sources */
-static __always_inline int should_emit(int src, __u64 val, __u64 thresh, __u32 sample_n)
+/* full recording: kernel ring on and every measured event kept */
+static __always_inline int kr_full(struct rw_config *c)
 {
-	if (val >= thresh)
+	return c->kr_on && c->kr_full;
+}
+
+static __always_inline int should_emit(struct rw_config *c, int src, __u64 val, __u64 thresh, __u32 sample_n)
+{
+	if (val >= thresh || kr_full(c))
 		return 1;
 	if (sample_n == 0) {
 		stat_inc(src * RW_ST_PER_SRC + RW_ST_FILTERED);
@@ -271,14 +311,75 @@ static __always_inline __u64 task_cgroup_id(struct task_struct *t)
 	return BPF_CORE_READ(t, cgroups, dfl_cgrp, kn, id);
 }
 
-static __always_inline struct rw_event *reserve(int src)
+/* An event is written between ev_begin and ev_end, either into the ring
+ * buffer (streamed to the agent) or into the kernel history ring. */
+struct ev_tok {
+	struct rw_kr_head *h; /* kernel ring slot taken; 0 = ring buffer */
+};
+
+#ifdef RW_KRING
+/* Reserve the next slot of this CPU's sub-ring in the active bank. head is
+ * taken atomically: a tracepoint in interrupt context can nest inside one in
+ * process context on the same CPU. done is bumped once the record is
+ * written (ev_end), so the agent can wait for writers still inside a bank it
+ * just froze. */
+static __always_inline struct rw_event *kr_begin(struct rw_config *c, struct ev_tok *t)
 {
-	struct rw_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+	__u32 slots = c->kr_slots;
+	__u32 cpu = bpf_get_smp_processor_id();
+	if (slots == 0 || cpu >= c->kr_ncpu)
+		return 0;
+	__u32 zero = 0;
+	void *ring = bpf_map_lookup_elem(&kr_rings, &zero);
+	if (!ring)
+		return 0;
+	__u32 hi = (c->kr_bank & 1) * c->kr_ncpu + cpu;
+	struct rw_kr_head *h = bpf_map_lookup_elem(&kr_heads, &hi);
+	if (!h)
+		return 0;
+	__u64 n = __sync_fetch_and_add(&h->head, 1);
+	__u32 idx = hi * slots + ((__u32)n & (slots - 1));
+	struct rw_event *e = bpf_map_lookup_elem(ring, &idx);
+	if (!e) {
+		__sync_fetch_and_add(&h->done, 1);
+		return 0;
+	}
+	t->h = h;
+	return e;
+}
+#endif
+
+static __always_inline struct rw_event *ev_begin(struct rw_config *c, int src, struct ev_tok *t)
+{
+	struct rw_event *e;
+	t->h = 0;
+#ifdef RW_KRING
+	if (c->kr_on) {
+		e = kr_begin(c, t);
+		if (!e)
+			stat_inc(src * RW_ST_PER_SRC + RW_ST_LOST);
+		return e;
+	}
+#endif
+	e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
 	if (!e) {
 		stat_inc(src * RW_ST_PER_SRC + RW_ST_LOST);
 		return 0;
 	}
 	return e;
+}
+
+static __always_inline void ev_end(int src, struct rw_event *e, struct ev_tok *t)
+{
+#ifdef RW_KRING
+	if (t->h) {
+		__sync_fetch_and_add(&t->h->done, 1);
+		stat_inc(src * RW_ST_PER_SRC + RW_ST_EMITTED);
+		return;
+	}
+#endif
+	bpf_ringbuf_submit(e, 0);
+	stat_inc(src * RW_ST_PER_SRC + RW_ST_EMITTED);
 }
 
 /* ------------------------------------------------------------------ */
@@ -394,7 +495,8 @@ static __always_inline void sleep_end(struct rw_config *c, struct task_struct *p
 		return;
 	}
 	stat_inc(RW_SRC_SCHED * RW_ST_PER_SRC + RW_ST_SEEN);
-	struct rw_event *e = reserve(RW_SRC_SCHED);
+	struct ev_tok tok;
+	struct rw_event *e = ev_begin(c, RW_SRC_SCHED, &tok);
 	if (!e)
 		return;
 	e->ts_ns = now;
@@ -408,8 +510,7 @@ static __always_inline void sleep_end(struct rw_config *c, struct task_struct *p
 	__builtin_memset(&e->tcp, 0, sizeof(e->tcp));
 	e->sched.delay_ns = now - start;
 	e->sched.kind = kind;
-	bpf_ringbuf_submit(e, 0);
-	stat_inc(RW_SRC_SCHED * RW_ST_PER_SRC + RW_ST_EMITTED);
+	ev_end(RW_SRC_SCHED, e, &tok);
 }
 
 static __always_inline void sched_enqueue(__u64 now, struct task_struct *p, __u32 kind)
@@ -485,10 +586,11 @@ static __always_inline void sched_measured(struct rw_config *c, struct task_stru
 		traced = 0;
 	}
 	if (!(traced && delta < c->sched_thresh_ns) &&
-	    !should_emit(RW_SRC_SCHED, delta, c->sched_thresh_ns, c->sched_sample_n))
+	    !should_emit(c, RW_SRC_SCHED, delta, c->sched_thresh_ns, c->sched_sample_n))
 		return;
 
-	struct rw_event *e = reserve(RW_SRC_SCHED);
+	struct ev_tok tok;
+	struct rw_event *e = ev_begin(c, RW_SRC_SCHED, &tok);
 	if (!e)
 		return;
 	if (!have_ids) {
@@ -506,8 +608,7 @@ static __always_inline void sched_measured(struct rw_config *c, struct task_stru
 	__builtin_memset(&e->tcp, 0, sizeof(e->tcp)); /* largest union member */
 	e->sched.delay_ns = delta;
 	e->sched.kind = kind;
-	bpf_ringbuf_submit(e, 0);
-	stat_inc(RW_SRC_SCHED * RW_ST_PER_SRC + RW_ST_EMITTED);
+	ev_end(RW_SRC_SCHED, e, &tok);
 }
 
 SEC("tp_btf/sched_switch")
@@ -709,10 +810,11 @@ int BPF_PROG(rw_block_rq_complete, struct request *rq, blk_status_t error, unsig
 		stat_inc(RW_SRC_BLOCK * RW_ST_PER_SRC + RW_ST_FILTERED);
 		return 0;
 	}
-	if (!should_emit(RW_SRC_BLOCK, delta, c->block_thresh_ns, c->block_sample_n))
+	if (!should_emit(c, RW_SRC_BLOCK, delta, c->block_thresh_ns, c->block_sample_n))
 		return 0;
 
-	struct rw_event *e = reserve(RW_SRC_BLOCK);
+	struct ev_tok tok;
+	struct rw_event *e = ev_begin(c, RW_SRC_BLOCK, &tok);
 	if (!e)
 		return 0;
 	struct gendisk *disk = rq_disk(rq);
@@ -737,8 +839,7 @@ int BPF_PROG(rw_block_rq_complete, struct request *rq, blk_status_t error, unsig
 	e->block.op = BPF_CORE_READ(rq, cmd_flags) & REQ_OP_MASK;
 	e->block.issuer_src = info.issuer_src;
 	e->block.error = error;
-	bpf_ringbuf_submit(e, 0);
-	stat_inc(RW_SRC_BLOCK * RW_ST_PER_SRC + RW_ST_EMITTED);
+	ev_end(RW_SRC_BLOCK, e, &tok);
 	return 0;
 }
 
@@ -794,12 +895,13 @@ int BPF_PROG(rw_tcp_retransmit_skb, const struct sock *sk, const struct sk_buff 
 	/* SEEN above keeps the exact count (triggers, metrics); under a
 	 * retransmit storm the governor thins the per-event records instead of
 	 * letting ring buffer reservations fail at random */
-	__u32 n = c->tcp_retx_sample_n;
+	__u32 n = kr_full(c) ? 1 : c->tcp_retx_sample_n;
 	if (n > 1 && (bpf_get_prandom_u32() % n) != 0) {
 		stat_inc(RW_SRC_TCP_RETX * RW_ST_PER_SRC + RW_ST_SAMPLED_OUT);
 		return 0;
 	}
-	struct rw_event *e = reserve(RW_SRC_TCP_RETX);
+	struct ev_tok tok;
+	struct rw_event *e = ev_begin(c, RW_SRC_TCP_RETX, &tok);
 	if (!e)
 		return 0;
 	__builtin_memset(&e->tcp, 0, sizeof(e->tcp));
@@ -808,8 +910,7 @@ int BPF_PROG(rw_tcp_retransmit_skb, const struct sock *sk, const struct sk_buff 
 	e->cgroup_id = sock_cgroup_id(sk);
 	fill_ctx_task(e);
 	fill_sock(e, sk);
-	bpf_ringbuf_submit(e, 0);
-	stat_inc(RW_SRC_TCP_RETX * RW_ST_PER_SRC + RW_ST_EMITTED);
+	ev_end(RW_SRC_TCP_RETX, e, &tok);
 	return 0;
 }
 
@@ -822,7 +923,7 @@ int BPF_PROG(rw_inet_sock_set_state, const struct sock *sk, const int oldstate, 
 	if (BPF_CORE_READ(sk, sk_protocol) != IPPROTO_TCP)
 		return 0;
 	stat_inc(RW_SRC_TCP_STATE * RW_ST_PER_SRC + RW_ST_SEEN);
-	__u32 n = c->tcp_state_sample_n;
+	__u32 n = kr_full(c) ? 1 : c->tcp_state_sample_n;
 	if (n == 0) {
 		stat_inc(RW_SRC_TCP_STATE * RW_ST_PER_SRC + RW_ST_FILTERED);
 		return 0;
@@ -831,7 +932,8 @@ int BPF_PROG(rw_inet_sock_set_state, const struct sock *sk, const int oldstate, 
 		stat_inc(RW_SRC_TCP_STATE * RW_ST_PER_SRC + RW_ST_SAMPLED_OUT);
 		return 0;
 	}
-	struct rw_event *e = reserve(RW_SRC_TCP_STATE);
+	struct ev_tok tok;
+	struct rw_event *e = ev_begin(c, RW_SRC_TCP_STATE, &tok);
 	if (!e)
 		return 0;
 	__builtin_memset(&e->tcp, 0, sizeof(e->tcp));
@@ -842,7 +944,6 @@ int BPF_PROG(rw_inet_sock_set_state, const struct sock *sk, const int oldstate, 
 	fill_sock(e, sk);
 	e->tcp.state = oldstate;
 	e->tcp.newstate = newstate;
-	bpf_ringbuf_submit(e, 0);
-	stat_inc(RW_SRC_TCP_STATE * RW_ST_PER_SRC + RW_ST_EMITTED);
+	ev_end(RW_SRC_TCP_STATE, e, &tok);
 	return 0;
 }

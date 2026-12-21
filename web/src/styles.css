@@ -492,3 +492,8 @@ main.main-stage { padding: 0; max-width: none; margin: 0; }
 .small-note { font-size: 11px; margin-top: 10px; }
 @media (max-width: 1280px) { .hud-tr { display: none; } .hud-bc { display: none; } }
 @media (max-width: 900px) { .hud-r { top: auto; height: 38%; } .hud-tl { width: 260px; } }
+
+.hist { margin-top: 18px; border-top: 1px solid var(--border); padding-top: 6px; }
+.hist .ctl-row select { min-width: 140px; }
+.hist-est { margin: 8px 0 6px; max-width: 560px; }
+.hist-est tr.sel td { font-weight: 600; color: var(--text); }

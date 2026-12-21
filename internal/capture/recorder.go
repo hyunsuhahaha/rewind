@@ -77,6 +77,10 @@ type Config struct {
 	// and keep the copy for the retention (0: read the rings only when spans
 	// arrive; a ring that wraps before then truncates the spans)
 	TraceWaitsDrain time.Duration
+	// KRing: kernel history ring (docs/kernel-ring.md)
+	KRing KRingConfig
+	// NoKRing: load the object without the kernel ring
+	NoKRing bool
 }
 
 // SealConfig: persist incidents as raw seals (bundle.Seal) and materialise
@@ -153,6 +157,8 @@ type incident struct {
 	// governor levels: in effect at the freeze (pre window, normal policy),
 	// at capture start (after the reset) and the highest during capture
 	levelAtFreeze, levelStart, levelMax int
+	// kr: the history came from the kernel ring (nil: rolling buffer)
+	kr *KernelRingCapture
 }
 
 type persistResult struct {
@@ -280,6 +286,12 @@ type Recorder struct {
 	ctl    Controls // guarded by mu; written only by the Run goroutine
 	ctlLog *controlLog
 	ctlCh  chan controlReq
+
+	// history store (kring.go); guarded by mu, written by the Run goroutine
+	hist        HistoryControls
+	histApplied bool
+	krAutoFull  bool
+	krAutoAt    uint64
 }
 
 type keyframeCost struct {
@@ -291,7 +303,7 @@ type keyframeCost struct {
 }
 
 func New(cfg Config, log *slog.Logger) (*Recorder, error) {
-	k, err := kbpf.Load(kbpf.Options{RingBufBytes: cfg.RingBufBytes, SchedBackend: cfg.SchedBackend, SchedClock: cfg.SchedClock})
+	k, err := kbpf.Load(kbpf.Options{RingBufBytes: cfg.RingBufBytes, SchedBackend: cfg.SchedBackend, SchedClock: cfg.SchedClock, NoKRing: cfg.NoKRing})
 	if err != nil {
 		return nil, err
 	}
@@ -625,7 +637,11 @@ func (r *Recorder) onTick(n int) {
 	if !ok {
 		return
 	}
-	r.governor(s)
+	if r.kernelStore() {
+		r.krAutoTick(s, now)
+	} else {
+		r.governor(s)
+	}
 	if r.cfg.ContinuousDump == "" && !r.cfg.DisableTriggers {
 		for _, t := range r.trg.Evaluate(s) {
 			r.handleTriggerLocked(t)
@@ -636,7 +652,13 @@ func (r *Recorder) onTick(n int) {
 	}
 	switch r.state {
 	case Capturing:
-		if full, _ := r.buf.PostFull(); full {
+		if r.inc.kr != nil {
+			if st := r.k.KRingStatus(now); st.MaxFill >= krPostFull {
+				r.endCapture("kernel_ring_post_bank_full")
+			} else if now >= r.inc.deadline {
+				r.endCapture("capture_duration_elapsed")
+			}
+		} else if full, _ := r.buf.PostFull(); full {
 			r.endCapture("post_buffer_budget_reached")
 		} else if now >= r.inc.deadline {
 			r.endCapture("capture_duration_elapsed")
@@ -860,17 +882,34 @@ func (r *Recorder) handleTriggerLocked(t trigger.Trigger) ManualResult {
 func (r *Recorder) startIncident(t trigger.Trigger) {
 	r.setState(Triggered)
 	since := t.TsMonoNs - min(t.TsMonoNs, 5e9)
+	var snap *rolling.Snapshot
+	var krc *KernelRingCapture
+	rollStats := r.buf.Stats()
+	if r.kernelStore() {
+		// swap banks: writers continue in the other one, the frozen one is
+		// copied out (the post window is the other bank at the end)
+		snap, krc = r.krFreeze(event.MonoNow())
+	}
 	t.Scope = trigger.ComputeScope(t.Type, func(fn func(event.Record)) {
-		r.buf.Recent(since, func(b []byte) {
+		each := func(b []byte) {
 			if rec := event.Record(b); rec.Ts() >= since {
 				fn(rec)
 			}
-		})
+		}
+		if snap != nil {
+			snap.Each(each)
+		} else {
+			r.buf.Recent(since, each)
+		}
 	})
-	rollStats := r.buf.Stats()
-	snap := r.buf.Freeze() // ownership transfer: new events cannot overwrite it
+	if snap == nil {
+		snap = r.buf.Freeze() // ownership transfer: new events cannot overwrite it
+	}
 	now := event.MonoNow()
-	inc := &incident{id: trigger.NewID(), trig: t, pre: snap, freezeMono: now, category: Category(t.Type),
+	if krc != nil {
+		now = krc.SwapMono // the pre/post boundary is the bank swap
+	}
+	inc := &incident{id: trigger.NewID(), trig: t, pre: snap, freezeMono: now, category: Category(t.Type), kr: krc,
 		deadline: now + uint64(r.cfg.Policy.CaptureDuration.Duration), rollAtFreeze: rollStats, adaptStart: len(r.adaptations)}
 	inc.record = &IncidentRecord{ID: inc.id, TriggerType: t.Type, TriggerWall: t.TsWall, State: "capturing"}
 	r.history = append(r.history, inc.record)
@@ -936,6 +975,8 @@ type CaptureStats struct {
 	AgentCPUSeconds float64                `json:"agent_cpu_seconds_cumulative"`
 	AttachedHooks   []string               `json:"attached_hooks"`
 	FailedHooks     map[string]string      `json:"failed_hooks"`
+	// KernelRing: the history came from the kernel ring (docs/kernel-ring.md)
+	KernelRing *KernelRingCapture `json:"kernel_ring,omitempty"`
 }
 
 // drainMax bounds how long endCapture waits for the ring buffer reader to
@@ -967,8 +1008,16 @@ func (r *Recorder) drainReader(target uint64, maxWait time.Duration) {
 
 func (r *Recorder) endCapture(reason string) {
 	inc := r.inc
-	r.drainReader(event.MonoNow(), drainMax)
-	post, end := r.buf.EndCaptureAt(event.MonoNow)
+	var post *rolling.Snapshot
+	var end uint64
+	if inc.kr != nil {
+		post = r.krPost(inc.kr)
+		// after the swap: writers have left the post bank, nothing in it is newer
+		end = max(event.MonoNow(), post.LastTs)
+	} else {
+		r.drainReader(event.MonoNow(), drainMax)
+		post, end = r.buf.EndCaptureAt(event.MonoNow)
+	}
 	inc.post = post
 	r.setState(Persisting)
 	if err := r.applyConfig(); err != nil {
@@ -1019,6 +1068,17 @@ func (r *Recorder) endCapture(reason string) {
 	if reason == "post_buffer_budget_reached" {
 		loss.Notes = append(loss.Notes, "capture ended early because the post-incident buffer budget was reached")
 	}
+	if inc.kr != nil {
+		loss.UserspaceDropped, loss.PostBudgetDropped, loss.EvictedBeforeFreeze = 0, 0, inc.kr.Pre.Overwritten
+		loss.Notes[1] = "history_evicted_before_freeze: kernel ring records overwritten before the freeze (normal ageing; history bounded by the ring size)"
+		loss.Notes = append(loss.Notes, inc.kr.lossNotes()...)
+		if inc.kr.Record == RecordFull {
+			loss.Notes = append(loss.Notes, "full recording: thresholds and sampling were bypassed in the kernel for this history (the focus filter still applies)")
+		}
+		if reason == "kernel_ring_post_bank_full" {
+			loss.Notes = append(loss.Notes, "capture ended early because a CPU's post bank of the kernel ring was nearly full")
+		}
+	}
 	st := r.smp.LastStats
 	self := sysinfo.ReadSelf()
 	kp := map[string]kbpf.Config{"normal": r.kernelConfig(r.cfg.Policy.Normal, inc.levelAtFreeze)}
@@ -1038,7 +1098,7 @@ func (r *Recorder) endCapture(reason string) {
 		GovernorLevelAtFreeze: inc.levelAtFreeze, GovernorLevelCaptureFrom: inc.levelStart, GovernorLevelCaptureMax: inc.levelMax,
 		Adaptations:  append([]Adaptation{}, r.adaptations[min(inc.adaptStart, len(r.adaptations)):]...),
 		KernelPolicy: kp, MapMemoryBytes: r.k.MapMemory(), AgentRSSBytes: self.RSSBytes, AgentCPUSeconds: self.CPUSeconds,
-		AttachedHooks: r.attached, FailedHooks: r.attachFailed,
+		AttachedHooks: r.attached, FailedHooks: r.attachFailed, KernelRing: inc.kr,
 	}
 	in := bundle.Input{
 		ID: inc.id, DataOrigin: bundle.OriginLive, Node: r.node, AgentVersion: r.cfg.AgentVersion,
@@ -1071,10 +1131,12 @@ func (r *Recorder) endCapture(reason string) {
 		s, ok := r.smp.Last()
 		plan = planSeal(mode, sc.HoldMax, th, s, ok)
 	}
-	buf := r.buf
+	buf, fromKR := r.buf, inc.kr != nil
 	go func() {
-		time.Sleep(lateSettle)
-		if n := buf.LateSinceEnd(); n > 0 {
+		if !fromKR {
+			time.Sleep(lateSettle)
+		}
+		if n := buf.LateSinceEnd(); n > 0 && !fromKR {
 			in.Loss.ArrivedAfterCaptureEnd = n
 			in.Loss.Notes = append(in.Loss.Notes, fmt.Sprintf("%d events stamped before the capture end were read from the kernel ring buffer after it (reader lag) and are not in this bundle", n))
 		}
@@ -1263,6 +1325,8 @@ type Status struct {
 	SamplerReadErrors map[string]uint64     `json:"sampler_read_errors,omitempty"`
 	Keyframes         *KeyframeStatus       `json:"keyframes,omitempty"`
 	Traces            *tracejoin.StoreStats `json:"traces,omitempty"` // trace_ingest on
+	// History: where the pre-incident history is kept (docs/kernel-ring.md)
+	HistoryStore *HistoryStatus `json:"history_store,omitempty"`
 }
 
 // CollectionHealth describes evidence collection independently of process liveness.
@@ -1377,6 +1441,7 @@ func (r *Recorder) Status() Status {
 	}
 	s.Keyframes = r.keyframeStatus(now)
 	s.Traces = r.TraceStats()
+	s.HistoryStore = r.historyStatusLocked(now)
 	if ls, ok := r.smp.Last(); ok {
 		s.LastSample = &ls
 	}

@@ -1,0 +1,21 @@
+{"condition": "none", "rep": 0, "bogo_ops_s": 876569.64, "agent_cpu_cores": null, "bpf_cpu_cores": null, "seen": null, "kept": null}
+{"condition": "user-sampled", "rep": 0, "bogo_ops_s": 777588.86, "agent_cpu_cores": 0.06384202299398187, "bpf_cpu_cores": 0.6453083004180387, "seen": 31296764, "kept": 17874}
+{"condition": "kernel-sampled", "rep": 0, "bogo_ops_s": 434537.72, "agent_cpu_cores": 0.006482891831238801, "bpf_cpu_cores": 0.5436590441107472, "seen": 17514430, "kept": 15516}
+{"condition": "kernel-full", "rep": 0, "bogo_ops_s": 667466.26, "agent_cpu_cores": 0.003490454083627412, "bpf_cpu_cores": 1.1483119432833357, "seen": 26727902, "kept": 26727900}
+{"mb": 8, "rep": 0, "last": {"t": 1797821494.583883, "seen_per_s": 1189005, "min_retained_s": 0.286059146, "max_retained_s": 0.296808234, "wrapped_cpus": 8, "records": 65536, "capacity": 65536, "kernel_bytes": 13631488, "slots_per_cpu": 8192}}
+{"mb": 32, "rep": 0, "last": {"t": 1797821518.4305105, "seen_per_s": 719130, "min_retained_s": 0.419206274, "max_retained_s": 0.588168011, "wrapped_cpus": 8, "records": 262144, "capacity": 262144, "kernel_bytes": 54525952, "slots_per_cpu": 32768}}
+{"mb": 128, "rep": 0, "last": {"t": 1797821543.208141, "seen_per_s": 1509815, "min_retained_s": 0.826904226, "max_retained_s": 0.915622236, "wrapped_cpus": 8, "records": 1048576, "capacity": 1048576, "kernel_bytes": 218103808, "slots_per_cpu": 131072}}
+{"condition": "user-sampled", "rep": 1, "bogo_ops_s": 821752.01, "agent_cpu_cores": 0.08438660441387481, "bpf_cpu_cores": 0.6745919234178039, "seen": 32934057, "kept": 17677}
+{"condition": "kernel-sampled", "rep": 1, "bogo_ops_s": 551763.15, "agent_cpu_cores": 0.012980910098631298, "bpf_cpu_cores": 0.6538542331510252, "seen": 22082099, "kept": 13833}
+{"condition": "kernel-full", "rep": 1, "bogo_ops_s": 560126.86, "agent_cpu_cores": 0.005494303904442094, "bpf_cpu_cores": 1.2489052806400416, "seen": 22414343, "kept": 22414342}
+{"condition": "none", "rep": 1, "bogo_ops_s": 765350.27, "agent_cpu_cores": null, "bpf_cpu_cores": null, "seen": null, "kept": null}
+{"mb": 8, "rep": 1, "last": {"t": 1797821699.8942616, "seen_per_s": 802733, "min_retained_s": 0.158233623, "max_retained_s": 0.172004757, "wrapped_cpus": 8, "records": 65536, "capacity": 65536, "kernel_bytes": 13631488, "slots_per_cpu": 8192}}
+{"mb": 32, "rep": 1, "last": {"t": 1797821723.9472017, "seen_per_s": 821568, "min_retained_s": 0.443129229, "max_retained_s": 0.651753917, "wrapped_cpus": 8, "records": 262144, "capacity": 262144, "kernel_bytes": 54525952, "slots_per_cpu": 32768}}
+{"mb": 128, "rep": 1, "last": {"t": 1797821748.6881003, "seen_per_s": 1213398, "min_retained_s": 0.88349922, "max_retained_s": 1.007176162, "wrapped_cpus": 8, "records": 1048576, "capacity": 1048576, "kernel_bytes": 218103808, "slots_per_cpu": 131072}}
+{"condition": "kernel-sampled", "rep": 2, "bogo_ops_s": 671891.63, "agent_cpu_cores": 0.005992116380733542, "bpf_cpu_cores": 0.6669787742075849, "seen": 26888927, "kept": 15572}
+{"condition": "kernel-full", "rep": 2, "bogo_ops_s": 511760.22, "agent_cpu_cores": 0.014045167142321449, "bpf_cpu_cores": 1.238328492940489, "seen": 20391948, "kept": 20391949}
+{"condition": "none", "rep": 2, "bogo_ops_s": 870622.12, "agent_cpu_cores": null, "bpf_cpu_cores": null, "seen": null, "kept": null}
+{"condition": "user-sampled", "rep": 2, "bogo_ops_s": 818003.09, "agent_cpu_cores": 0.08589243438351998, "bpf_cpu_cores": 0.6888975483813512, "seen": 32798346, "kept": 17763}
+{"mb": 8, "rep": 2, "last": {"t": 1797821904.1030777, "seen_per_s": 1593938, "min_retained_s": 0.066586988, "max_retained_s": 0.074601757, "wrapped_cpus": 8, "records": 65536, "capacity": 65536, "kernel_bytes": 13631488, "slots_per_cpu": 8192}}
+{"mb": 32, "rep": 2, "last": {"t": 1797821928.136956, "seen_per_s": 468020, "min_retained_s": 0.777694839, "max_retained_s": 1.151935801, "wrapped_cpus": 8, "records": 262144, "capacity": 262144, "kernel_bytes": 54525952, "slots_per_cpu": 32768}}
+{"mb": 128, "rep": 2, "last": {"t": 1797821953.3390071, "seen_per_s": 1155303, "min_retained_s": 0.986275529, "max_retained_s": 1.119946836, "wrapped_cpus": 8, "records": 1048576, "capacity": 1048576, "kernel_bytes": 218103808, "slots_per_cpu": 131072}}

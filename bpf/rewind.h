@@ -156,6 +156,22 @@ struct rw_config {
 	 * the clocksource; a slow one (acpi_pm, hpet: VMs without a usable TSC)
 	 * costs microseconds per read, paid on every switch and wakeup. */
 	__u32 sched_rqclock;
+	/* Kernel history ring (object built with -DRW_KRING, kernel >= 5.12; see
+	 * kr_begin in rewind.bpf.c). The plain object ignores these fields. */
+	__u32 kr_on;    /* 1: events go to the kernel ring instead of the ring buffer */
+	__u32 kr_full;  /* 1: record every measured event (thresholds/sampling bypassed) */
+	__u32 kr_bank;  /* bank being written (0/1); the other one can be frozen */
+	__u32 kr_ncpu;  /* CPUs the ring is laid out for */
+	__u32 kr_slots; /* records per CPU per bank, a power of two */
+	__u32 _kr_pad;
+};
+
+/* reservation (head) and completion (done) counts of one CPU's sub-ring in
+ * one bank. A record is complete once done has caught up with head. */
+struct rw_kr_head {
+	__u64 head;
+	__u64 done;
+	__u64 _pad[6]; /* one cache line per CPU: heads are hot in full recording */
 };
 
 struct rw_hist {

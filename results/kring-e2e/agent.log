@@ -1,0 +1,34 @@
+time=2026-12-21T03:14:34.961Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T03:14:34.963Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmp.f9iX64nkTq policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T03:14:39.223Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T03:14:39.230Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T03:14:39.232Z level=INFO msg="incident started" id=3c55c665-8488-4d24-ad99-3e0a7cceee98 trigger=manual pre_events=211 pre_seconds=4.323735504 category=manual
+time=2026-12-21T03:14:39.233Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T03:14:44.974Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T03:14:45.064Z level=INFO msg="incident persisted" id=3c55c665-8488-4d24-ad99-3e0a7cceee98 state=persisted dir=/tmp/tmp.f9iX64nkTq/incident-3c55c665-8488-4d24-ad99-3e0a7cceee98 bytes=67078 seconds=0.038555484 err=<nil>
+time=2026-12-21T03:14:45.065Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T03:14:45.522Z level=INFO msg=history reason="history store user → kernel: earlier history is not carried over"
+time=2026-12-21T03:14:45.523Z level=INFO msg="controls changed" version=1 actor=e2e reason=test changes="[history kernel_mb: 32 → 8 history store: user → kernel]"
+time=2026-12-21T03:14:47.962Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T03:14:51.599Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T03:14:51.606Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T03:14:51.607Z level=INFO msg="incident started" id=100287ef-b3c0-4c65-b7bb-1e518c160303 trigger=manual pre_events=46 pre_seconds=6.073861754 category=manual
+time=2026-12-21T03:14:51.608Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T03:14:56.964Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T03:14:56.995Z level=INFO msg="incident persisted" id=100287ef-b3c0-4c65-b7bb-1e518c160303 state=persisted dir=/tmp/tmp.f9iX64nkTq/incident-100287ef-b3c0-4c65-b7bb-1e518c160303 bytes=100113 seconds=0.029828779 err=<nil>
+time=2026-12-21T03:14:56.996Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T03:14:57.305Z level=INFO msg="controls changed" version=2 actor=e2e reason=test changes="[history record: sampled → full]"
+time=2026-12-21T03:14:59.963Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T03:15:03.371Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T03:15:03.375Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T03:15:03.378Z level=INFO msg="incident started" id=f4964b11-0327-41c4-aca1-2f5ca135a94d trigger=manual pre_events=2816 pre_seconds=6.403066223 category=manual
+time=2026-12-21T03:15:03.379Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T03:15:08.964Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T03:15:09.046Z level=INFO msg="incident persisted" id=f4964b11-0327-41c4-aca1-2f5ca135a94d state=persisted dir=/tmp/tmp.f9iX64nkTq/incident-f4964b11-0327-41c4-aca1-2f5ca135a94d bytes=288920 seconds=0.081621661 err=<nil>
+time=2026-12-21T03:15:09.047Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T03:15:09.686Z level=INFO msg="controls changed" version=3 actor=e2e reason=test changes="[history kernel_mb: 8 → 2]"
+time=2026-12-21T03:15:11.874Z level=INFO msg="controls changed" version=4 actor=e2e reason=test changes="[history kernel_mb: 2 → 32 history record: full → auto]"
+time=2026-12-21T03:15:11.963Z level=INFO msg=history reason="history auto: sampled → full (estimated 150 s at 219 events/s per CPU ≥ 1.5 × target 60 s)"
+time=2026-12-21T03:15:11.966Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T03:15:14.976Z level=INFO msg=history reason="history store kernel → user: earlier history is not carried over"
+time=2026-12-21T03:15:14.977Z level=INFO msg="controls changed" version=5 actor=e2e reason=test changes="[history record: auto → sampled history store: kernel → user]"

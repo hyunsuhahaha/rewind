@@ -69,6 +69,8 @@ type Options struct {
 	// SchedClock selects the clock for run-queue waits: "auto" (default:
 	// rq when the clocksource is slow to read), "ktime" or "rq".
 	SchedClock string
+	// NoKRing loads the plain object even where the kernel ring would work.
+	NoKRing bool
 }
 
 // Subsets of the generated objects: LoadAndAssign only loads what the target
@@ -128,6 +130,11 @@ type Kernel struct {
 	traced  []uint32 // traced tgids (SetTraced)
 	tracedM uint32   // traced_min_ns
 	tracedR bool     // ring mode
+
+	// kernel history ring (rewindkr object); nil when the plain object is
+	// loaded, krNote says why
+	kr     *kring
+	krNote string
 }
 
 // WringLen mirrors RW_WRING_LEN.
@@ -224,6 +231,16 @@ func (k *Kernel) writeConfig() error {
 	}
 	if k.SchedClock == "rq" {
 		c.SchedRqclock = 1
+	}
+	c.KrOn, c.KrFull, c.KrBank, c.KrNcpu, c.KrSlots = 0, 0, 0, 0, 0
+	if kr := k.kr; kr != nil && kr.inner != nil {
+		c.KrBank, c.KrNcpu, c.KrSlots = kr.bank, uint32(kr.ncpu), kr.slots
+		if kr.on {
+			c.KrOn = 1
+			if kr.full {
+				c.KrFull = 1
+			}
+		}
 	}
 	return k.objs.RwCfg.Update(uint32(0), &c, ebpf.UpdateAny)
 }
@@ -333,17 +350,47 @@ func Load(opts Options) (*Kernel, error) {
 	if err := rlimit.RemoveMemlock(); err != nil {
 		return nil, fmt.Errorf("remove memlock: %w", err)
 	}
-	spec, err := loadRewind()
+	ncpu, err := ebpf.PossibleCPU()
 	if err != nil {
 		return nil, err
 	}
-	if opts.RingBufBytes != 0 {
-		if opts.RingBufBytes&(opts.RingBufBytes-1) != 0 || opts.RingBufBytes < 4096 {
-			return nil, fmt.Errorf("ring buffer size %d must be a power of two >= 4096", opts.RingBufBytes)
-		}
-		spec.Maps["events"].MaxEntries = opts.RingBufBytes
+	if opts.RingBufBytes != 0 && (opts.RingBufBytes&(opts.RingBufBytes-1) != 0 || opts.RingBufBytes < 4096) {
+		return nil, fmt.Errorf("ring buffer size %d must be a power of two >= 4096", opts.RingBufBytes)
 	}
-	sizeLRUMaps(spec)
+	// The object with the kernel history ring uses fetch-and-add atomics
+	// (kernel >= 5.12). Older kernels, or a failure to load it, get the
+	// plain object: the agent then streams events as before.
+	krNote := ""
+	useKR := !opts.NoKRing
+	if ok, rel, err := kernelAtLeast(5, 12); err != nil || !ok {
+		useKR, krNote = false, fmt.Sprintf("kernel %s < 5.12 (BPF fetch-and-add atomics)", rel)
+	} else if opts.NoKRing {
+		krNote = "not loaded: start the agent with --kernel-ring=on (or --history kernel) to use the kernel history ring"
+	}
+	newSpec := func(kr bool) (*ebpf.CollectionSpec, error) {
+		var spec *ebpf.CollectionSpec
+		var err error
+		if kr {
+			spec, err = loadRewindkr()
+		} else {
+			spec, err = loadRewind()
+		}
+		if err != nil {
+			return nil, err
+		}
+		if opts.RingBufBytes != 0 {
+			spec.Maps["events"].MaxEntries = opts.RingBufBytes
+		}
+		if m, ok := spec.Maps["kr_heads"]; ok {
+			m.MaxEntries = uint32(2 * ncpu)
+		}
+		sizeLRUMaps(spec)
+		return spec, nil
+	}
+	spec, err := newSpec(useKR)
+	if err != nil {
+		return nil, err
+	}
 	backend, note := opts.SchedBackend, ""
 	switch backend {
 	case "", "auto":
@@ -357,13 +404,26 @@ func Load(opts Options) (*Kernel, error) {
 		return nil, fmt.Errorf("unknown sched backend %q (auto|tls|lru)", backend)
 	}
 
-	k := &Kernel{}
-	err = k.load(spec, backend)
-	if err != nil && backend == "tls" && (opts.SchedBackend == "" || opts.SchedBackend == "auto") {
-		note = "task storage backend failed to load, fell back to lru: " + err.Error()
-		k = &Kernel{}
-		backend = "lru"
-		err = k.load(spec, backend)
+	loadBackend := func(spec *ebpf.CollectionSpec) (*Kernel, string, string, error) {
+		b, n := backend, note
+		k := &Kernel{}
+		err := k.load(spec, b)
+		if err != nil && b == "tls" && (opts.SchedBackend == "" || opts.SchedBackend == "auto") {
+			n = "task storage backend failed to load, fell back to lru: " + err.Error()
+			k = &Kernel{}
+			b = "lru"
+			err = k.load(spec, b)
+		}
+		return k, b, n, err
+	}
+	k, backend, note, err := loadBackend(spec)
+	if err != nil && useKR {
+		krErr := err
+		if spec, err = newSpec(false); err != nil {
+			return nil, err
+		}
+		k, backend, note, err = loadBackend(spec)
+		krNote = "kernel ring object failed to load, using the plain one: " + krErr.Error()
 	}
 	if err != nil {
 		var ve *ebpf.VerifierError
@@ -373,20 +433,55 @@ func Load(opts Options) (*Kernel, error) {
 		return nil, err
 	}
 	k.Backend, k.BackendNote = backend, note
+	k.krNote = krNote
 	if k.SchedClock, k.SchedClockNote, err = pickSchedClock(opts.SchedClock); err != nil {
 		k.Close()
 		return nil, err
 	}
-	n, err := ebpf.PossibleCPU()
-	if err != nil {
-		k.Close()
-		return nil, err
+	k.ncpu = ncpu
+	if k.kr != nil {
+		k.kr.ncpu = ncpu
 	}
-	k.ncpu = n
 	return k, nil
 }
 
 func (k *Kernel) load(spec *ebpf.CollectionSpec, backend string) error {
+	if _, ok := spec.Maps["kr_rings"]; ok {
+		k.kr = &kring{}
+		if backend == "tls" {
+			var o struct {
+				commonObjects
+				tlsSched
+				krObjects
+			}
+			if err := spec.LoadAndAssign(&o, nil); err != nil {
+				k.kr = nil
+				return err
+			}
+			k.kr.objs = o.krObjects
+			k.objs = o.commonObjects
+			k.schedMap = o.SchedTLS
+			k.sched = map[string]*ebpf.Program{"sched_wakeup": o.tlsSched.Wakeup, "sched_wakeup_new": o.tlsSched.WakeupNew, "sched_switch": o.tlsSched.Switch}
+			k.closers = []interface{ Close() error }{o.SchedTLS, o.tlsSched.Wakeup, o.tlsSched.WakeupNew, o.tlsSched.Switch}
+			return nil
+		}
+		var o struct {
+			commonObjects
+			lruSched
+			krObjects
+		}
+		if err := spec.LoadAndAssign(&o, nil); err != nil {
+			k.kr = nil
+			return err
+		}
+		k.kr.objs = o.krObjects
+		k.objs = o.commonObjects
+		k.schedMap = o.SchedStart
+		k.sched = map[string]*ebpf.Program{"sched_wakeup": o.lruSched.Wakeup, "sched_wakeup_new": o.lruSched.WakeupNew,
+			"sched_switch": o.lruSched.Switch, "sched_process_exit": o.lruSched.Exit}
+		k.closers = []interface{ Close() error }{o.SchedStart, o.lruSched.Wakeup, o.lruSched.WakeupNew, o.lruSched.Switch, o.lruSched.Exit}
+		return nil
+	}
 	if backend == "tls" {
 		var o struct {
 			commonObjects
@@ -529,6 +624,14 @@ func (k *Kernel) MapMemory() map[string]uint64 {
 	} {
 		out[name] = fdinfoMemlock(m.FD())
 	}
+	if kr := k.kr; kr != nil {
+		k.cfgMu.Lock()
+		out["kr_heads"] = fdinfoMemlock(kr.objs.KrHeads.FD())
+		if kr.inner != nil {
+			out["kr_ring"] = fdinfoMemlock(kr.inner.FD())
+		}
+		k.cfgMu.Unlock()
+	}
 	return out
 }
 
@@ -551,6 +654,15 @@ func fdinfoMemlock(fd int) uint64 {
 func (k *Kernel) Close() {
 	for _, l := range k.links {
 		l.Close()
+	}
+	if kr := k.kr; kr != nil {
+		k.cfgMu.Lock()
+		if kr.inner != nil {
+			k.krFreeInner()
+		}
+		kr.objs.KrRings.Close()
+		kr.objs.KrHeads.Close()
+		k.cfgMu.Unlock()
 	}
 	for _, c := range k.closers {
 		if c != nil {
