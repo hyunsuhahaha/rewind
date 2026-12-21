@@ -48,6 +48,7 @@ REWIND가 기록하는 증거가 **무엇을 의미하고 무엇을 의미하지
   - CPU별로 보관 시간이 다름(바쁜 CPU가 먼저 덮임). status의 `min_retained_s`가 보장되는 길이
   - 크기·저장소 변경, 에이전트 재시작 시 링의 이력은 사라짐
   - freeze 복사 동안(full 26만 건에서 150–644 ms 관측) 제어 루프가 멈춰 status 응답이 늦어짐
+  - 장애 주입(실험 T): sampled 기록에서는 30 s 정지·CPU 10 %에도 user 저장소와 차이 없음. kernel-full은 트리거 직전 1초 미만만 보존, 장애 시작부 소실. BPF 안 트리거 미구현
   - 링 오브젝트를 user 모드에서 실으면 기존 오브젝트보다 느리게 측정됨(원인 미규명) → 기본은 기존 오브젝트, `--kernel-ring=on`일 때만 런타임 전환 가능
 - Agent RSS에는 BPF map 메모리(ringbuf 8 MiB 등, `rewind_bpf_map_memlock_bytes`)가 포함되지 않는다. 전체 관측 비용은 둘을 합쳐서 봐야 한다.
 

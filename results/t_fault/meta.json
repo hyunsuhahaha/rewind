@@ -1,0 +1,47 @@
+{
+ "kernel": "6.18.33.2-microsoft-standard-WSL2",
+ "cpus": 8,
+ "load": "stress-ng --switch 8",
+ "run_ms_per_100ms": 10.0,
+ "reps": 3,
+ "ringbuf": "default 8 MiB",
+ "kernel_ring": "32 MiB/bank",
+ "conditions": {
+  "user-sampled": [
+   "--history",
+   "user",
+   "--kernel-ring=off"
+  ],
+  "kernel-sampled": [
+   "--history",
+   "kernel",
+   "--history-record",
+   "sampled",
+   "--kernel-ring-mb",
+   "32"
+  ],
+  "user-full": [
+   "--history",
+   "user",
+   "--kernel-ring=off",
+   "--policy",
+   "/tmp/rewind-t-full-policy.json"
+  ],
+  "kernel-full": [
+   "--history",
+   "kernel",
+   "--history-record",
+   "full",
+   "--kernel-ring-mb",
+   "32"
+  ]
+ },
+ "faults": [
+  "none",
+  "stall5",
+  "stall30",
+  "throttle10"
+ ],
+ "commit": "36a9def",
+ "started": "2026-12-21T05:31:33Z"
+}

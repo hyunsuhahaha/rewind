@@ -176,3 +176,78 @@
 - 링 오브젝트가 user 모드에서 느린 원인(S5) 미규명
 - full 기록의 post 구간은 고부하에서 sampled로 강등됨 → "트리거 후에도 원본"은 보장 아님
 - freeze 복사는 Run 고루틴이 `r.mu`를 잡은 채 수행 → 복사 동안(최대 644 ms 관측) status·metrics 응답 지연
+
+## 장애 주입 비교 (실험 T, 2026-12-21)
+
+### 질문
+
+- 장애로 에이전트가 멈추거나 CPU를 거의 못 받을 때, 트리거 직전 이벤트를 어느 저장소가 더 많이 남기는지
+- 실험 S는 정상 부하의 비용·freeze 정확성만 측정 → 커널 저장소의 장애 시 이득은 미측정 상태였음
+
+### 조건
+
+- 호스트: 실험 S와 같음(WSL2 VM, 커널 6.18.33.2, 8 vCPU). 부하 `stress-ng --switch 8` 실행 내내
+- 저장소 × 기록 4조건
+  - `user-sampled`: `--history user --kernel-ring=off`(기본 배포)
+  - `kernel-sampled`: `--history kernel --history-record sampled`, 뱅크당 32 MiB
+  - `user-full`: `--history user --kernel-ring=off` + 정책 "sched·block 전부 기록"(임계값 0, 1-in-1). governor 활성(운영과 같음)
+  - `kernel-full`: `--history kernel --history-record full`, 뱅크당 32 MiB
+  - BPF ring buffer: 기본 8 MiB
+- 장애 4종: `none`, `stall5`·`stall30`(에이전트 SIGSTOP 5·30 s 후 SIGCONT, 즉시 트리거), `throttle10`(100 ms마다 10 ms만 실행하도록 SIGSTOP/SIGCONT 반복, 10 s 뒤 throttle 상태에서 트리거)
+- 실행마다 에이전트 새로 시작, 기준 구간 6 s 뒤 장애. 조건 순서 반복마다 뒤집음. n = 3
+
+### 측정 방법
+
+- 시각은 모두 CLOCK_MONOTONIC(이벤트 타임스탬프와 같은 시계). T0 장애 시작, F freeze(`manifest.observation.pre.to_mono_ns`)
+- `pre-events.jsonl.gz`에서
+  - onset: [T0, T0+1 s] 이벤트 수
+  - last: [F−1 s, F] 이벤트 수
+  - empty: T0–F 사이 이벤트 0건인 1초 구간 수
+  - 보관 길이: F − 가장 오래된 이벤트
+- 기준 속도(ref): 장애 직전 에이전트가 측정한 값. sampled는 남긴 ev/s(`emitted_per_s`), full은 측정된 전체 ev/s(`seen_per_s`)
+- 손실: `manifest.loss.kernel_ringbuf_lost`. 번들마다 `rewind verify`
+- 스크립트 `experiments/t_fault.py`, 요약 `experiments/t_summarize.py`. 원자료 `results/t_fault/`(runs.jsonl, summary.md, meta*.json, agent.log)
+
+### 결과
+
+중앙값 [최소–최대], n = 3. 전 번들 verify 통과(48/48)
+
+| 조건 | 장애 | ref ev/s | onset 1 s | last 1 s | last ÷ ref | empty s | 보관 s | 커널 손실 |
+|---|---|---|---|---|---|---|---|---|
+| user-sampled | stall30 | 625 [590–948] | 704 [573–1,146] | 786 [727–933] | 1.16 [0.98–1.33] | 0 [0–0] | 37.5 [37.2–37.6] | 0 |
+| kernel-sampled | stall30 | 735 [711–884] | 858 [672–951] | 853 [775–899] | 1.09 [0.97–1.22] | 0 [0–0] | 37.1 [37.1–37.2] | 0 |
+| user-full | stall30 | 872,010 [719,813–1,250,762] | 3,442 [1,476–4,528] | 35 [12–1,771] | 0.000 | 13 [0–16] | 35.1 [34.8–35.1] | 72,145 [0–76,635] |
+| kernel-full | stall30 | 1,319,843 [830,213–1,390,690] | 0 [0–0] | 262,144 [262,144–262,144] | 0.20 [0.19–0.32] | 29 [29–29] | 0.39 [0.31–0.74] | 0 |
+| user-full | stall5 | 1,314,963 [1,265,632–1,325,689] | 1,601 [1,297–1,902] | 1,547 [1,022–1,834] | 0.001 | 0 [0–0] | 9.7 [9.5–10.1] | 52,471 [0–102,186] |
+| kernel-full | stall5 | 1,361,700 [1,142,011–1,510,404] | 0 [0–0] | 262,144 [262,143–262,144] | 0.19 [0.17–0.23] | 4 [4–4] | 0.40 [0.23–0.49] | 0 |
+| user-full | throttle10 | 1,308,159 [1,192,598–1,782,231] | 1,701 [901–1,974] | 1,589 [1,570–1,848] | 0.001 | 0 [0–0] | 14.7 [14.6–15.2] | 0 |
+| kernel-full | throttle10 | 1,401,395 [785,500–1,622,023] | 0 [0–0] | 262,144 [254,898–262,144] | 0.19 [0.16–0.33] | 9 [9–9] | 0.81 [0.57–1.05] | 0 |
+
+- sampled 두 조건: `stall5`·`stall30`·`throttle10` 모두 empty 0, last ÷ ref 0.87–1.33, 손실 0. 장애 없는 경우와 구별 안 됨(전체 표 `results/t_fault/summary.md`)
+- user-full: 기준 구간 6 s 안에 governor 4–5단계 도달 → 실제 기록 1,500–5,000 ev/s(측정 이벤트의 0.1–0.4 %)
+- user-full `stall30`: 3회 중 2회 장애 약 14 s 뒤부터 기록 0(ring buffer 포화), 마지막 13–16 s 공백. 나머지 1회 공백·손실 0
+- user-full `stall5`의 손실 0–102,186건: 1초 단위 공백 없음 → 손실 시점은 장애 구간 밖으로 보이나 이 측정으로는 위치 미특정
+- kernel-full: last 1 s = 링 용량(8 CPU × 32,768) 그대로, 보관 0.3–1.0 s → 장애 시작 부분(onset)은 모든 실행에서 0
+- 트리거 → freeze: sampled 0.003–0.20 s. kernel-full 장애 없음 0.11 s, `throttle10`에서 0.50–0.77 s
+- 프로토콜 차이: full × `throttle10` 첫 실행 6회는 throttle을 번들 저장 끝까지 유지 → 저장이 90 s 안에 끝나지 않아 실패(`failed-throttle-v1.jsonl`). capture 종료(트리거 + 6 s)에 throttle을 푸는 스크립트로 다시 실행해 표에 반영. sampled × `throttle10`은 첫 방식(저장 끝까지 throttle)으로 성공한 결과
+
+### 해석
+
+사실
+- 기본 기록(sampled)에서는 30 s 정지·10 % CPU 10 s에도 두 저장소 모두 손실 0, 이력 동일
+- user 저장소가 잃은 경우는 기록량이 governor 상한(5,000 ev/s) 근처이고 정지가 길 때(30 s)뿐. 잃은 부분은 트리거에 가장 가까운 구간
+- kernel-full은 트리거 직전 1초 미만을 원본 그대로 남기고, 그 이전은 전부 덮어씀
+
+추론
+- 8 MiB ring buffer(레코드 약 112 B, 약 75,000건)는 sampled 속도(600–1,000 ev/s)에서 약 75–125 s 분량 → 이보다 짧은 정지에서는 커널 저장소의 이득이 생길 수 없음(계산, 75 s 이상 정지는 미측정)
+- 이득이 나는 영역: 기록량 × 정지 시간 > 8 MiB. 예) governor 상한 근처 기록 + 15 s 이상 정지. 이때 user는 트리거 직전을, kernel-full은 장애 시작부를 잃음 → 둘이 남기는 구간이 반대
+- 트리거를 에이전트가 내리는 한, 커널 링은 "에이전트가 돌아온 시점 직전"만 보존. 장애 시작부를 원본으로 남기려면 BPF 안에서 조건을 보고 직접 뱅크를 바꾸는 트리거가 필요(미구현)
+- 현재 근거로는 커널 저장소를 기본값으로 바꿀 이유 없음
+
+### 한계
+
+- SIGSTOP은 에이전트 장애의 단순 모형. 실제 기아(메모리 회수, I/O 대기, 부분적 스케줄링)와 다를 수 있음
+- 메모리 압박, OOM kill, 에이전트 크래시 미측정. 크래시 시 맵은 fd와 함께 해제 → 커널 링도 사라짐(설계상 추론, 미측정)
+- 정지 30 s까지만. sampled에서 ring buffer가 넘칠 75 s 이상 정지 미측정
+- 커널 링 32 MiB 한 크기, 부하 1종, 단일 VM, n = 3
+- kernel-full의 트리거 → freeze 0.11 s(장애 없음)의 원인 미분석
