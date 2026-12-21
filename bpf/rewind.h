@@ -156,6 +156,55 @@ struct rw_config {
 	 * the clocksource; a slow one (acpi_pm, hpet: VMs without a usable TSC)
 	 * costs microseconds per read, paid on every switch and wakeup. */
 	__u32 sched_rqclock;
+	/* Kernel history ring (object built with -DRW_KRING, kernel >= 5.12; see
+	 * kr_begin in rewind.bpf.c). The plain object ignores these fields. */
+	__u32 kr_on;    /* 1: events go to the kernel ring instead of the ring buffer */
+	__u32 kr_full;  /* 1: record every measured event (thresholds/sampling bypassed) */
+	__u32 kr_ncpu;  /* CPUs the ring is laid out for */
+	__u32 kr_slots; /* records per CPU per bank, a power of two */
+	/* In-kernel trigger (kernel ring only, see kt_hit): kt_count measurements
+	 * at or over a threshold within kt_window_ns freeze the ring from inside
+	 * the program that measured the last one, without waiting for the agent.
+	 * The bank being written lives in kr_ctl, not here: the agent rewrites
+	 * this struct whole and must not undo a switch the kernel made. */
+	__u32 kt_on;
+	__u32 kt_count;
+	__u64 kt_sched_ns;  /* run-queue wait threshold; 0 = not a trigger source */
+	__u64 kt_block_ns;  /* block I/O latency threshold; 0 = not a trigger source */
+	__u64 kt_window_ns;
+};
+
+/* kr_ctl.latch: who froze the bank that is not being written */
+enum rw_kr_latch {
+	RW_KL_FREE   = 0, /* nobody: the in-kernel trigger is armed */
+	RW_KL_KERNEL = 1, /* the in-kernel trigger fired */
+	RW_KL_AGENT  = 2, /* the agent froze it (trigger it evaluated, manual, ...) */
+};
+
+/* Ring control, one entry, mmapped by the agent. Only the holder of the
+ * latch writes bank; the agent takes the latch with a compare-and-swap on
+ * the mapping, the kernel with one in kt_hit, so a swap by one can never be
+ * undone by the other. fired_ns is written last by the kernel trigger. */
+struct rw_kr_ctl {
+	__u64 bank;      /* bank being written (0/1) */
+	__u64 latch;     /* rw_kr_latch */
+	__u64 fired_ns;  /* kernel trigger: bpf_ktime_get_ns() at the swap; 0 until done */
+	__u64 value_ns;  /* the measurement that fired it */
+	__u64 win_start; /* start of the current counting window */
+	__u64 hits;      /* measurements at or over the threshold in the window */
+	__u32 src;       /* rw_source of that measurement */
+	__u32 cpu;
+	__u32 tgid;
+	__u32 tid;
+	char  comm[RW_COMM_LEN];
+};
+
+/* reservation (head) and completion (done) counts of one CPU's sub-ring in
+ * one bank. A record is complete once done has caught up with head. */
+struct rw_kr_head {
+	__u64 head;
+	__u64 done;
+	__u64 _pad[6]; /* one cache line per CPU: heads are hot in full recording */
 };
 
 struct rw_hist {

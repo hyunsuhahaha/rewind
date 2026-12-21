@@ -47,6 +47,8 @@ type Controls struct {
 	// TraceTriggerMs: with trace_trigger on, a span at least this long
 	// freezes the node's evidence
 	TraceTriggerMs int `json:"trace_trigger_ms"`
+	// History: history store, record mode and kernel ring size (kring.go)
+	History HistoryControls `json:"history"`
 }
 
 // FeatureDef describes one runtime feature flag.
@@ -106,6 +108,7 @@ type ControlPatch struct {
 	FocusCgroup    *uint64           `json:"focus_cgroup,omitempty"` // 0 clears
 	Features       map[string]bool   `json:"features,omitempty"`
 	TraceTriggerMs *int              `json:"trace_trigger_ms,omitempty"`
+	History        *HistoryPatch     `json:"history,omitempty"`
 }
 
 // ControlChange is one audit-log entry.
@@ -209,6 +212,36 @@ func (c Controls) apply(p ControlPatch) (Controls, []string, []string, error) {
 		diff = append(diff, fmt.Sprintf("trace_trigger_ms: %d → %d", n.TraceTriggerMs, *p.TraceTriggerMs))
 		n.TraceTriggerMs = *p.TraceTriggerMs
 	}
+	if h := p.History; h != nil {
+		o := n.History
+		if h.Store != nil {
+			n.History.Store = *h.Store
+		}
+		if h.Record != nil {
+			n.History.Record = *h.Record
+		}
+		if h.KernelMB != nil {
+			n.History.KernelMB = *h.KernelMB
+		}
+		if h.Trigger != nil {
+			n.History.Trigger = *h.Trigger
+		}
+		if err := n.History.Validate(); err != nil {
+			return c, nil, nil, err
+		}
+		if o.Store != n.History.Store {
+			diff = append(diff, fmt.Sprintf("history store: %s → %s", o.Store, n.History.Store))
+		}
+		if o.Record != n.History.Record {
+			diff = append(diff, fmt.Sprintf("history record: %s → %s", o.Record, n.History.Record))
+		}
+		if o.KernelMB != n.History.KernelMB {
+			diff = append(diff, fmt.Sprintf("history kernel_mb: %d → %d", o.KernelMB, n.History.KernelMB))
+		}
+		if o.Trigger != n.History.Trigger {
+			diff = append(diff, fmt.Sprintf("history kernel_trigger: %s → %s", o.Trigger, n.History.Trigger))
+		}
+	}
 	sort.Strings(diff)
 	if len(diff) == 0 {
 		return c, nil, nil, nil
@@ -234,6 +267,14 @@ func (c Controls) warnings() []string {
 	}
 	if on == 0 {
 		w = append(w, "every kernel event source is off: bundles will contain samples and state only")
+	}
+	if c.History.Store == HistoryKernel && c.History.Record != RecordSampled {
+		w = append(w, "full recording keeps every measured event: history length now depends on the event rate (watch the measured retention); changing the store or size discards the current history")
+	} else if c.History.Store == HistoryKernel {
+		w = append(w, "kernel history: changing the store or size discards the current history")
+	}
+	if t := c.History.Trigger; t.On {
+		w = append(w, fmt.Sprintf("in-kernel trigger on (%s): it freezes the kernel ring by itself; choose thresholds above the node's normal peaks or it fires on ordinary load", t))
 	}
 	if c.FocusTgid != 0 || c.FocusCgroup != 0 {
 		w = append(w, "focus is set: sched/block events outside the focused process/cgroup are filtered in the kernel; an incident caused elsewhere keeps only counters and state keyframes")
@@ -367,7 +408,10 @@ func (r *Recorder) initControls() {
 	r.comps = map[string]snapshot.Component{}
 	c := Controls{Sources: map[string]bool{}, Triggers: map[string]bool{}, Components: map[string]string{},
 		AutoTrigger: !r.cfg.DisableTriggers, Keyframes: r.kfStore != nil, KeyframeEvery: max(r.cfg.Keyframes.EveryNormal, 0),
-		Features: map[string]bool{}, TraceTriggerMs: defaultTraceTriggerMs}
+		Features: map[string]bool{}, TraceTriggerMs: defaultTraceTriggerMs, History: defaultHistory()}
+	if h := r.cfg.KRing.Initial; h.Store != "" {
+		c.History = h
+	}
 	for _, f := range FeatureDefs {
 		c.Features[f.Name] = f.Default || slices.Contains(r.cfg.Features, f.Name)
 	}
@@ -424,6 +468,9 @@ func (r *Recorder) initControls() {
 		if saved.TraceTriggerMs >= 10 {
 			c.TraceTriggerMs = saved.TraceTriggerMs
 		}
+		if saved.History.Validate() == nil {
+			c.History = saved.History
+		}
 		for _, f := range FeatureDefs { // a saved state from a build with other rules
 			if f.Requires != "" && !c.Features[f.Requires] {
 				c.Features[f.Name] = false
@@ -434,6 +481,13 @@ func (r *Recorder) initControls() {
 	}
 	if err := r.effect(c); err != nil {
 		r.log.Warn("applying controls", "err", err)
+		if c.History.Store != HistoryUser {
+			// a kernel ring that cannot be set up must not cost the rest
+			c.History = defaultHistory()
+			if err := r.effect(c); err != nil {
+				r.log.Warn("applying controls", "err", err)
+			}
+		}
 	}
 }
 
@@ -490,6 +544,9 @@ func (r *Recorder) effect(c Controls) error {
 	r.kfOn = c.Keyframes
 	r.compModes = cloneMap(c.Components)
 	r.kfMu.Unlock()
+	if err := r.applyHistoryLocked(c.History); err != nil {
+		return fmt.Errorf("history: %w", err)
+	}
 	r.applyFeatures(c)
 	r.ctl = c
 	return nil

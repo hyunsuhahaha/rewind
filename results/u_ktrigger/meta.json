@@ -1,0 +1,60 @@
+{
+ "kernel": "6.18.33.2-microsoft-standard-WSL2",
+ "cpus": 8,
+ "load": "stress-ng --switch 8; fault: stress-ng --cpu 32 + SIGSTOP agent",
+ "stalls": [
+  5,
+  30
+ ],
+ "reps": 3,
+ "kt": {
+  "sched_us": 20000,
+  "count": 20,
+  "window_ms": 100
+ },
+ "conditions": {
+  "user-sampled": [
+   "--history",
+   "user",
+   "--kernel-ring=off"
+  ],
+  "kernel-full": [
+   "--history",
+   "kernel",
+   "--history-record",
+   "full",
+   "--kernel-ring-mb",
+   "32"
+  ],
+  "kernel-full-kt": [
+   "--history",
+   "kernel",
+   "--history-record",
+   "full",
+   "--kernel-ring-mb",
+   "32",
+   "--kernel-trigger-sched-us",
+   "20000",
+   "--kernel-trigger-count",
+   "20",
+   "--kernel-trigger-window",
+   "100ms"
+  ],
+  "kernel-sampled-kt": [
+   "--history",
+   "kernel",
+   "--history-record",
+   "sampled",
+   "--kernel-ring-mb",
+   "32",
+   "--kernel-trigger-sched-us",
+   "20000",
+   "--kernel-trigger-count",
+   "20",
+   "--kernel-trigger-window",
+   "100ms"
+  ]
+ },
+ "commit": "d0ab313+dirty",
+ "started": "2026-12-21T07:11:27Z"
+}

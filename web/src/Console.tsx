@@ -11,6 +11,48 @@ export interface Controls {
   keyframes: boolean;
   keyframe_every_s: number;
   components: Record<string, string>;
+  // absent on agents built before the kernel history ring
+  history?: HistoryControls;
+}
+export interface HistoryControls {
+  store: "user" | "kernel";
+  record: "sampled" | "full" | "auto";
+  kernel_mb: number;
+  // absent on agents built before the in-kernel trigger
+  kernel_trigger?: KernelTrigger;
+}
+export interface KernelTrigger {
+  on: boolean;
+  sched_us: number;
+  block_us: number;
+  count: number;
+  window_ms: number;
+}
+// /api/status → status.history_store (internal/capture/kring.go HistoryStatus)
+export interface HistoryStatus extends HistoryControls {
+  recording_full: boolean;
+  kernel: {
+    available: boolean;
+    note?: string;
+    on: boolean;
+    slots_per_cpu: number;
+    kernel_bytes: number;
+    records: number;
+    capacity: number;
+    overwritten: number;
+    min_retained_s: number;
+    max_retained_s: number;
+    wrapped_cpus: number;
+    trigger_on?: boolean;
+    latch?: "free" | "kernel" | "agent";
+    trigger_hits?: number;
+  };
+  max_kernel_mb: number;
+  record_size: number;
+  ncpu: number;
+  seen_per_s: number;
+  emitted_per_s: number;
+  auto_target_s: number;
 }
 interface ControlView {
   controls: Controls;
@@ -26,7 +68,7 @@ interface Change {
   changes: string[];
   warnings?: string[];
 }
-type Patch = Partial<Omit<Controls, "version">>;
+type Patch = Partial<Omit<Controls, "version" | "history">> & { history?: Partial<HistoryControls> };
 
 // What each switch costs and buys, from the experiments (docs/state-snapshot.md,
 // docs/optimization.md). Shown next to the switch so the operator decides with data.
@@ -57,6 +99,12 @@ function diffControls(a: Controls, b: Controls): string[] {
   if (a.keyframes !== b.keyframes) out.push(`keyframes: ${a.keyframes} → ${b.keyframes}`);
   if (a.keyframe_every_s !== b.keyframe_every_s) out.push(`keyframe_every_s: ${a.keyframe_every_s} → ${b.keyframe_every_s}`);
   for (const k of Object.keys(b.components)) if (a.components[k] !== b.components[k]) out.push(`component ${k}: ${a.components[k]} → ${b.components[k]}`);
+  if (a.history && b.history) {
+    for (const k of ["store", "record", "kernel_mb"] as const)
+      if (a.history[k] !== b.history[k]) out.push(`history ${k}: ${a.history[k]} → ${b.history[k]}`);
+    if (!sameTrigger(a.history.kernel_trigger, b.history.kernel_trigger))
+      out.push(`history kernel_trigger: ${fmtTrigger(a.history.kernel_trigger)} → ${fmtTrigger(b.history.kernel_trigger)}`);
+  }
   return out;
 }
 
@@ -76,6 +124,14 @@ function toPatch(a: Controls, b: Controls): Patch {
   if (a.auto_trigger !== b.auto_trigger) p.auto_trigger = b.auto_trigger;
   if (a.keyframes !== b.keyframes) p.keyframes = b.keyframes;
   if (a.keyframe_every_s !== b.keyframe_every_s) p.keyframe_every_s = b.keyframe_every_s;
+  if (a.history && b.history) {
+    const h: Partial<HistoryControls> = {};
+    if (a.history.store !== b.history.store) h.store = b.history.store;
+    if (a.history.record !== b.history.record) h.record = b.history.record;
+    if (a.history.kernel_mb !== b.history.kernel_mb) h.kernel_mb = b.history.kernel_mb;
+    if (!sameTrigger(a.history.kernel_trigger, b.history.kernel_trigger)) h.kernel_trigger = b.history.kernel_trigger;
+    if (Object.keys(h).length) p.history = h as HistoryControls;
+  }
   return p;
 }
 
@@ -87,7 +143,9 @@ export function ControlPanel({
   history,
   title,
   readOnlyNote,
+  live,
 }: {
+  live?: HistoryStatus | null;
   view: ControlView;
   apply: (patch: Patch, actor: string, reason: string) => Promise<string | null>;
   history: Change[];
@@ -216,6 +274,16 @@ export function ControlPanel({
         </section>
       </div>
 
+      {draft.history && (
+        <HistorySection
+          draft={draft.history}
+          current={view.controls.history!}
+          live={live ?? null}
+          locked={locked}
+          onChange={(h) => setDraft({ ...draft, history: h })}
+        />
+      )}
+
       <div className={`ctl-apply ${diff.length ? "dirty" : ""}`}>
         {diff.length === 0 ? (
           <span className="muted small">No pending changes.</span>
@@ -279,12 +347,212 @@ export function ControlPanel({
   );
 }
 
+// ---------------------------------------------------------------- history store (docs/kernel-ring.md)
+
+const MB_STEPS = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096];
+
+// Same rounding as kbpf.KRingSlots: records per CPU per bank, a power of two.
+function slotsFor(mb: number, ncpu: number, rec: number) {
+  const per = Math.floor((mb * 1048576) / rec / Math.max(1, ncpu));
+  if (per < 256) return 256;
+  return 2 ** Math.floor(Math.log2(Math.min(per, 2 ** 26)));
+}
+const fmtS = (s: number) => (!isFinite(s) ? "∞" : s >= 3600 ? `${(s / 3600).toFixed(1)} h` : s >= 120 ? `${(s / 60).toFixed(1)} min` : `${s.toFixed(s < 10 ? 1 : 0)} s`);
+
+function sameTrigger(a?: KernelTrigger, b?: KernelTrigger) {
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+}
+
+function fmtTrigger(t?: KernelTrigger) {
+  if (!t || !t.on) return "off";
+  const src = [t.sched_us > 0 ? `run-queue wait ≥ ${t.sched_us} µs` : "", t.block_us > 0 ? `block I/O ≥ ${t.block_us} µs` : ""].filter(Boolean).join(" or ");
+  return `${t.count} × ${src} within ${t.window_ms} ms`;
+}
+
+function TriggerRow({ t, kernel, locked, live, onChange }: { t: KernelTrigger; kernel: boolean; locked: boolean; live: HistoryStatus | null; onChange: (t: KernelTrigger) => void }) {
+  const num = (k: keyof Omit<KernelTrigger, "on">, label: string, unit: string, min: number) => (
+    <label className="small mono">
+      {label}{" "}
+      <input
+        type="number"
+        min={min}
+        disabled={locked || !kernel}
+        value={t[k]}
+        onChange={(e) => onChange({ ...t, [k]: Math.max(min, Math.round(Number(e.target.value) || 0)) })}
+        style={{ width: "7em" }}
+        aria-label={`kernel trigger ${label}`}
+      />{" "}
+      {unit}
+    </label>
+  );
+  const latch = live?.store === "kernel" ? live.kernel.latch : undefined;
+  return (
+    <div className={`ctl-row ${kernel ? "" : "dim"}`}>
+      <div className="seg" role="radiogroup" aria-label="in-kernel trigger">
+        {([false, true] as const).map((v) => (
+          <button key={String(v)} role="radio" aria-checked={t.on === v} disabled={locked || (v && !kernel)} className={t.on === v ? "on keyframe" : ""} onClick={() => onChange({ ...t, on: v })}>
+            {v ? "on" : "off"}
+          </button>
+        ))}
+      </div>
+      <div>
+        <div className="mono">in-kernel trigger</div>
+        <div className="small muted">
+          the BPF program freezes the kernel ring itself at the onset (the agent may be starved or stopped then) and the agent takes the freeze over as an incident
+        </div>
+        <div className="ctl-inline">
+          {num("count", "count", "×", 1)} {num("sched_us", "run-queue wait ≥", "µs (0 = off)", 0)} {num("block_us", "or block I/O ≥", "µs (0 = off)", 0)} {num("window_ms", "within", "ms", 1)}
+        </div>
+        {latch && live?.kernel.trigger_on && (
+          <div className="small muted mono">
+            now: {latch === "free" ? `armed · ${live.kernel.trigger_hits ?? 0} hits in the current window` : latch === "kernel" ? "fired: freeze waiting for the agent" : "holding a freeze (incident in progress)"}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function HistorySection({
+  draft,
+  current,
+  live,
+  locked,
+  onChange,
+}: {
+  draft: HistoryControls;
+  current: HistoryControls;
+  live: HistoryStatus | null;
+  locked: boolean;
+  onChange: (h: HistoryControls) => void;
+}) {
+  const kernel = draft.store === "kernel";
+  const avail = live ? live.kernel.available : true;
+  const ncpu = live?.ncpu ?? 0;
+  const rec = live?.record_size ?? 104;
+  const slots = ncpu ? slotsFor(draft.kernel_mb, ncpu, rec) : 0;
+  const kbytes = slots * ncpu * rec * 2;
+  // average CPU; the busiest CPU wraps first (shown as measured once it does)
+  const est = (perSec: number) => (ncpu && perSec > 0 ? slots / (perSec / ncpu) : Infinity);
+  const maxMb = live?.max_kernel_mb ?? 4096;
+  const resets = kernel && (current.store !== draft.store || current.kernel_mb !== draft.kernel_mb);
+  const seg = <T extends string>(val: T, opts: readonly T[], set: (v: T) => void, label: string, off?: (v: T) => boolean) => (
+    <div className="seg" role="radiogroup" aria-label={label}>
+      {opts.map((o) => (
+        <button key={o} role="radio" aria-checked={val === o} disabled={locked || off?.(o)} className={val === o ? "on keyframe" : ""} onClick={() => set(o)}>
+          {o}
+        </button>
+      ))}
+    </div>
+  );
+  return (
+    <section className="hist">
+      <h4>Pre-incident history</h4>
+      <div className="ctl-row">
+        {seg(
+          draft.store,
+          ["user", "kernel"] as const,
+          (v) =>
+            onChange({
+              ...draft,
+              store: v,
+              record: v === "user" ? "sampled" : draft.record,
+              kernel_trigger: v === "user" && draft.kernel_trigger ? { ...draft.kernel_trigger, on: false } : draft.kernel_trigger,
+            }),
+          "history store",
+          (v) => v === "kernel" && !avail,
+        )}
+        <div>
+          <div className="mono">store</div>
+          <div className="small muted">
+            user: events streamed through the BPF ring buffer into the agent's rolling buffer (up to 120 s / 32 MiB) · kernel: per-CPU overwrite rings in the kernel, copied out only at a trigger (nothing streamed)
+            {!avail && live?.kernel.note && <div className="warn-text">kernel ring unavailable: {live.kernel.note}</div>}
+          </div>
+        </div>
+      </div>
+      <div className={`ctl-row ${kernel ? "" : "dim"}`}>
+        {seg(draft.record, ["sampled", "full", "auto"] as const, (v) => onChange({ ...draft, record: v }), "record mode", (v) => v !== "sampled" && !kernel)}
+        <div>
+          <div className="mono">record</div>
+          <div className="small muted">
+            sampled: policy thresholds and sampling · full: every measured event (history length then follows the event rate) · auto: full while the ring holds {fmtS(live?.auto_target_s ?? 60)}, sampled otherwise
+          </div>
+        </div>
+      </div>
+      <div className={`ctl-row ${kernel ? "" : "dim"}`}>
+        <select disabled={locked || !kernel} value={draft.kernel_mb} onChange={(e) => onChange({ ...draft, kernel_mb: Number(e.target.value) })} aria-label="kernel ring size">
+          {MB_STEPS.filter((m) => m <= maxMb || m === draft.kernel_mb).map((m) => (
+            <option key={m} value={m}>
+              {m} MiB / bank
+            </option>
+          ))}
+        </select>
+        <div>
+          <div className="mono">kernel ring size</div>
+          <div className="small muted">
+            two banks (one written, one frozen at a trigger) · charged to the agent's memory cgroup · max on this node {maxMb} MiB/bank
+          </div>
+        </div>
+      </div>
+      {draft.kernel_trigger && (
+        <TriggerRow t={draft.kernel_trigger} kernel={kernel} locked={locked} live={live} onChange={(t) => onChange({ ...draft, kernel_trigger: t })} />
+      )}
+      {live && (
+        <table className="tbl hist-est">
+          <thead>
+            <tr>
+              <th></th>
+              <th>events/s (node)</th>
+              <th>est. history @ {draft.kernel_mb} MiB/bank</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr className={kernel && draft.record === "sampled" ? "sel" : ""}>
+              <td>sampled</td>
+              {live.recording_full ? (
+                <td className="small muted" colSpan={2}>not measurable while recording full (every event is kept)</td>
+              ) : (
+                <>
+                  <td className="mono">{Math.round(live.emitted_per_s).toLocaleString()}</td>
+                  <td className="mono">{ncpu ? fmtS(est(live.emitted_per_s)) : "–"}</td>
+                </>
+              )}
+            </tr>
+            <tr className={kernel && draft.record === "full" ? "sel" : ""}>
+              <td>full</td>
+              <td className="mono">{Math.round(live.seen_per_s).toLocaleString()}</td>
+              <td className="mono">{ncpu ? fmtS(est(live.seen_per_s)) : "–"}</td>
+            </tr>
+          </tbody>
+        </table>
+      )}
+      {live && (
+        <div className="small muted mono">
+          {kernel && ncpu ? `kernel memory ${(kbytes / 1048576).toFixed(0)} MiB (${ncpu} CPUs × ${slots.toLocaleString()} records × 2 banks) · ` : ""}
+          {live.store === "kernel"
+            ? `now: ${live.recording_full ? "full" : "sampled"} · ${live.kernel.records.toLocaleString()} / ${live.kernel.capacity.toLocaleString()} records · held ${fmtS(live.kernel.min_retained_s)}–${fmtS(live.kernel.max_retained_s)} per CPU${live.kernel.wrapped_cpus ? ` · ${live.kernel.wrapped_cpus} CPUs wrapped` : ""}`
+            : "now: user store"}
+          {" · "}estimate = per-CPU ring ÷ average per-CPU rate (last second); a busier CPU holds less
+        </div>
+      )}
+      {resets && <div className="small warn-text">⚠ applying this discards the history held now (a new ring starts empty)</div>}
+    </section>
+  );
+}
+
 // ---------------------------------------------------------------- single agent (#/control)
 
 export function AgentControl() {
   const [view, setView] = useState<ControlView | null>(null);
   const [hist, setHist] = useState<Change[]>([]);
   const [err, setErr] = useState("");
+  const [live, setLive] = useState<HistoryStatus | null>(null);
+  useEffect(() => {
+    const t = () => getJSON<{ status?: { history_store?: HistoryStatus } }>("/api/status").then((d) => setLive(d.status?.history_store ?? null)).catch(() => {});
+    t();
+    const id = setInterval(t, 2000);
+    return () => clearInterval(id);
+  }, []);
   const load = useCallback(() => {
     getJSON<ControlView>("/api/control").then(setView).catch((e) => setErr(String(e)));
     getJSON<Change[]>("/api/control/history").then(setHist).catch(() => {});
@@ -304,7 +572,7 @@ export function AgentControl() {
   };
   return (
     <div className="card">
-      <ControlPanel view={view} apply={apply} history={hist} title={`Agent controls`} />
+      <ControlPanel view={view} apply={apply} history={hist} title={`Agent controls`} live={live} />
     </div>
   );
 }

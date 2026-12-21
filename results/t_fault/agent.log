@@ -1,0 +1,697 @@
+time=2026-12-21T05:31:34.184Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T05:31:34.186Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpxyp10wgj policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T05:31:41.404Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T05:31:41.406Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T05:31:41.407Z level=INFO msg="incident started" id=c41bc937-783b-439c-a294-8680558dc771 trigger=manual pre_events=5117 pre_seconds=7.301035961 category=manual
+time=2026-12-21T05:31:41.422Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T05:31:47.193Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T05:31:49.164Z level=INFO msg="incident persisted" id=c41bc937-783b-439c-a294-8680558dc771 state=persisted dir=/tmp/tmpxyp10wgj/incident-c41bc937-783b-439c-a294-8680558dc771 bytes=747817 seconds=1.9076155620000002 err=<nil>
+time=2026-12-21T05:31:49.165Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T05:31:50.188Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T05:31:51.926Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T05:31:51.970Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpw9zo47ap policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T05:31:59.069Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T05:31:59.082Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T05:31:59.084Z level=INFO msg="incident started" id=7ee2331c-9402-439f-b6bd-4a440e8f60e9 trigger=manual pre_events=4757 pre_seconds=7.108504362 category=manual
+time=2026-12-21T05:31:59.112Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T05:32:04.998Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T05:32:06.808Z level=INFO msg="incident persisted" id=7ee2331c-9402-439f-b6bd-4a440e8f60e9 state=persisted dir=/tmp/tmpw9zo47ap/incident-7ee2331c-9402-439f-b6bd-4a440e8f60e9 bytes=724914 seconds=1.802408538 err=<nil>
+time=2026-12-21T05:32:06.819Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T05:32:07.990Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T05:32:10.035Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T05:32:10.037Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpxextaaui policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T05:32:12.044Z level=INFO msg=governor level=1 reason="emitted 1269085 ev/s > budget 5000"
+time=2026-12-21T05:32:13.043Z level=INFO msg=governor level=2 reason="emitted 340943 ev/s > budget 5000"
+time=2026-12-21T05:32:14.043Z level=INFO msg=governor level=3 reason="emitted 87591 ev/s > budget 5000"
+time=2026-12-21T05:32:15.042Z level=INFO msg=governor level=4 reason="emitted 22285 ev/s > budget 5000"
+time=2026-12-21T05:32:16.043Z level=INFO msg=governor level=5 reason="emitted 6999 ev/s > budget 5000"
+time=2026-12-21T05:32:17.134Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T05:32:17.221Z level=INFO msg=governor level=0 reason="incident capture started" from=5
+time=2026-12-21T05:32:17.222Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T05:32:17.223Z level=INFO msg="incident started" id=68f53c33-abf5-481a-a59e-1061ea28b1f2 trigger=manual pre_events=320597 pre_seconds=4.811811764 category=manual
+time=2026-12-21T05:32:17.224Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T05:32:23.041Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T05:32:25.039Z level=INFO msg=governor level=1 reason="emitted 1210991 ev/s > budget 5000"
+time=2026-12-21T05:32:26.045Z level=INFO msg=governor level=2 reason="emitted 295385 ev/s > budget 5000"
+time=2026-12-21T05:32:27.040Z level=INFO msg=governor level=3 reason="emitted 87011 ev/s > budget 5000"
+time=2026-12-21T05:32:28.039Z level=INFO msg=governor level=4 reason="emitted 23118 ev/s > budget 5000"
+time=2026-12-21T05:32:29.038Z level=INFO msg=governor level=5 reason="emitted 6128 ev/s > budget 5000"
+time=2026-12-21T05:32:41.541Z level=INFO msg="incident persisted" id=68f53c33-abf5-481a-a59e-1061ea28b1f2 state=persisted dir=/tmp/tmpxextaaui/incident-68f53c33-abf5-481a-a59e-1061ea28b1f2 bytes=8413338 seconds=18.447779681 err=<nil>
+time=2026-12-21T05:32:41.542Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T05:32:43.038Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T05:33:06.281Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T05:33:06.320Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpcx0j0gia policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T05:33:13.363Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T05:33:13.852Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T05:33:13.853Z level=INFO msg="incident started" id=e7704c53-0349-42b4-aadc-34acb579cea7 trigger=manual pre_events=262144 pre_seconds=0.257655648 category=manual
+time=2026-12-21T05:33:13.854Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T05:33:19.340Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T05:33:36.912Z level=INFO msg="incident persisted" id=e7704c53-0349-42b4-aadc-34acb579cea7 state=persisted dir=/tmp/tmpcx0j0gia/incident-e7704c53-0349-42b4-aadc-34acb579cea7 bytes=6878640 seconds=17.567518259 err=<nil>
+time=2026-12-21T05:33:36.914Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T05:33:38.322Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T05:33:57.966Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T05:33:57.968Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmp38goo3os policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T05:34:10.054Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T05:34:10.056Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T05:34:10.057Z level=INFO msg="incident started" id=55a43653-70a4-43d8-997c-230b24a1ec28 trigger=manual pre_events=9451 pre_seconds=12.23357673 category=manual
+time=2026-12-21T05:34:10.058Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T05:34:15.974Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T05:34:07.195Z level=INFO msg="incident persisted" id=55a43653-70a4-43d8-997c-230b24a1ec28 state=persisted dir=/tmp/tmp38goo3os/incident-55a43653-70a4-43d8-997c-230b24a1ec28 bytes=933605 seconds=2.056185019 err=<nil>
+time=2026-12-21T05:34:07.201Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T05:34:09.552Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T05:34:09.601Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmp7zzvz_q5 policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T05:34:21.696Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T05:34:21.712Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T05:34:21.717Z level=INFO msg="incident started" id=eb5e5456-7129-4101-a377-a63533d0aeb6 trigger=manual pre_events=10659 pre_seconds=12.095480071 category=manual
+time=2026-12-21T05:34:21.721Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T05:34:27.640Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T05:34:30.019Z level=INFO msg="incident persisted" id=eb5e5456-7129-4101-a377-a63533d0aeb6 state=persisted dir=/tmp/tmp7zzvz_q5/incident-eb5e5456-7129-4101-a377-a63533d0aeb6 bytes=923965 seconds=2.365021749 err=<nil>
+time=2026-12-21T05:34:30.025Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T05:34:31.606Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T05:34:32.978Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T05:34:32.979Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpg0l6q10w policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T05:34:34.994Z level=INFO msg=governor level=1 reason="kernel ring buffer lost 52471 events"
+time=2026-12-21T05:34:35.987Z level=INFO msg=governor level=2 reason="emitted 323705 ev/s > budget 5000"
+time=2026-12-21T05:34:37.001Z level=INFO msg=governor level=3 reason="emitted 83267 ev/s > budget 5000"
+time=2026-12-21T05:34:37.981Z level=INFO msg=governor level=4 reason="emitted 23461 ev/s > budget 5000"
+time=2026-12-21T05:34:38.984Z level=INFO msg=governor level=5 reason="emitted 5451 ev/s > budget 5000"
+time=2026-12-21T05:34:45.021Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T05:34:45.022Z level=INFO msg=governor level=0 reason="incident capture started" from=5
+time=2026-12-21T05:34:45.023Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T05:34:45.024Z level=INFO msg="incident started" id=91c4df23-144a-4f81-8948-0759d4599181 trigger=manual pre_events=321554 pre_seconds=9.699752527 category=manual
+time=2026-12-21T05:34:45.025Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T05:34:50.988Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T05:34:52.988Z level=INFO msg=governor level=1 reason="emitted 1309140 ev/s > budget 5000"
+time=2026-12-21T05:34:53.983Z level=INFO msg=governor level=2 reason="emitted 328974 ev/s > budget 5000"
+time=2026-12-21T05:34:54.983Z level=INFO msg=governor level=3 reason="emitted 83176 ev/s > budget 5000"
+time=2026-12-21T05:34:55.996Z level=INFO msg=governor level=4 reason="emitted 24229 ev/s > budget 5000"
+time=2026-12-21T05:34:56.982Z level=INFO msg=governor level=5 reason="emitted 6098 ev/s > budget 5000"
+time=2026-12-21T05:35:08.033Z level=INFO msg="incident persisted" id=91c4df23-144a-4f81-8948-0759d4599181 state=persisted dir=/tmp/tmpg0l6q10w/incident-91c4df23-144a-4f81-8948-0759d4599181 bytes=8613015 seconds=16.99900398 err=<nil>
+time=2026-12-21T05:35:08.035Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T05:35:09.974Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T05:35:24.995Z level=INFO msg=governor level=4 reason="load fell to 771 ev/s; relaxing one level"
+time=2026-12-21T05:35:52.091Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T05:35:52.130Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpb36lfmqm policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T05:36:04.247Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T05:36:04.612Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T05:36:04.614Z level=INFO msg="incident started" id=2316f348-00b6-4da6-a7c7-8c09e81a014f trigger=manual pre_events=262144 pre_seconds=0.226468022 category=manual
+time=2026-12-21T05:36:04.615Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T05:36:10.160Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T05:36:23.468Z level=INFO msg="incident persisted" id=2316f348-00b6-4da6-a7c7-8c09e81a014f state=persisted dir=/tmp/tmpb36lfmqm/incident-2316f348-00b6-4da6-a7c7-8c09e81a014f bytes=6374647 seconds=13.302227306 err=<nil>
+time=2026-12-21T05:36:23.470Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T05:36:25.138Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T05:36:52.715Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T05:36:52.718Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpfyem97lg policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T05:37:29.985Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T05:37:30.016Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T05:37:30.030Z level=INFO msg="incident started" id=6a107449-276c-4bbd-a020-9df72b881904 trigger=manual pre_events=23865 pre_seconds=37.452239729 category=manual
+time=2026-12-21T05:37:30.031Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T05:37:35.718Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T05:37:38.559Z level=INFO msg="incident persisted" id=6a107449-276c-4bbd-a020-9df72b881904 state=persisted dir=/tmp/tmpfyem97lg/incident-6a107449-276c-4bbd-a020-9df72b881904 bytes=1265772 seconds=2.7862824379999998 err=<nil>
+time=2026-12-21T05:37:38.561Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T05:37:39.718Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T05:37:43.211Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T05:37:43.251Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpd6w48dd8 policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T05:38:20.332Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T05:38:20.394Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T05:38:20.437Z level=INFO msg="incident started" id=e0195cd7-8cff-4ce9-a8f4-7f27a8325509 trigger=manual pre_events=28343 pre_seconds=37.115286607 category=manual
+time=2026-12-21T05:38:20.484Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T05:38:26.288Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T05:38:29.652Z level=INFO msg="incident persisted" id=e0195cd7-8cff-4ce9-a8f4-7f27a8325509 state=persisted dir=/tmp/tmpd6w48dd8/incident-e0195cd7-8cff-4ce9-a8f4-7f27a8325509 bytes=1410280 seconds=3.361510157 err=<nil>
+time=2026-12-21T05:38:29.654Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T05:38:31.256Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T05:38:33.769Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T05:38:33.771Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmp7_zs6etn policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T05:38:35.778Z level=INFO msg=governor level=1 reason="emitted 1309209 ev/s > budget 5000"
+time=2026-12-21T05:38:36.808Z level=INFO msg=governor level=2 reason="emitted 286985 ev/s > budget 5000"
+time=2026-12-21T05:38:37.770Z level=INFO msg=governor level=3 reason="emitted 75949 ev/s > budget 5000"
+time=2026-12-21T05:38:38.769Z level=INFO msg=governor level=4 reason="emitted 13928 ev/s > budget 5000"
+time=2026-12-21T05:39:10.900Z level=INFO msg=governor level=5 reason="kernel ring buffer lost 72145 events"
+time=2026-12-21T05:39:10.902Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T05:39:10.911Z level=INFO msg=governor level=0 reason="incident capture started" from=5
+time=2026-12-21T05:39:10.917Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T05:39:10.918Z level=INFO msg="incident started" id=8e616ffc-6793-4b29-8e81-2ed2d081948d trigger=manual pre_events=320434 pre_seconds=11.837303448 category=manual
+time=2026-12-21T05:39:10.926Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T05:39:16.771Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T05:39:18.771Z level=INFO msg=governor level=1 reason="emitted 954601 ev/s > budget 5000"
+time=2026-12-21T05:39:19.771Z level=INFO msg=governor level=2 reason="emitted 245721 ev/s > budget 5000"
+time=2026-12-21T05:39:20.772Z level=INFO msg=governor level=3 reason="emitted 60320 ev/s > budget 5000"
+time=2026-12-21T05:39:21.776Z level=INFO msg=governor level=4 reason="emitted 18851 ev/s > budget 5000"
+time=2026-12-21T05:39:23.769Z level=INFO msg=governor level=5 reason="emitted 6038 ev/s > budget 5000"
+time=2026-12-21T05:39:40.671Z level=INFO msg="incident persisted" id=8e616ffc-6793-4b29-8e81-2ed2d081948d state=persisted dir=/tmp/tmp7_zs6etn/incident-8e616ffc-6793-4b29-8e81-2ed2d081948d bytes=9674299 seconds=23.872069946 err=<nil>
+time=2026-12-21T05:39:40.714Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T05:39:41.740Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T05:40:22.607Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T05:40:22.738Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpzk76oov7 policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T05:40:59.892Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T05:41:00.420Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T05:41:00.428Z level=INFO msg="incident started" id=8a1e5937-e5d9-4e8d-a46c-207fa20ebd15 trigger=manual pre_events=262144 pre_seconds=0.38981102 category=manual
+time=2026-12-21T05:41:00.429Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T05:41:05.778Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T05:41:20.885Z level=INFO msg="incident persisted" id=8a1e5937-e5d9-4e8d-a46c-207fa20ebd15 state=persisted dir=/tmp/tmpzk76oov7/incident-8a1e5937-e5d9-4e8d-a46c-207fa20ebd15 bytes=6466883 seconds=15.104806926 err=<nil>
+time=2026-12-21T05:41:20.890Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T05:41:22.748Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T05:41:40.702Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T05:41:40.705Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpjwss5_90 policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T05:41:57.811Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T05:41:57.812Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T05:41:57.813Z level=INFO msg="incident started" id=85143047-175d-41fc-af18-a970fc2abce6 trigger=manual pre_events=15287 pre_seconds=17.30775462 category=manual
+time=2026-12-21T05:41:57.814Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T05:42:03.788Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T05:42:22.952Z level=INFO msg="incident persisted" id=85143047-175d-41fc-af18-a970fc2abce6 state=persisted dir=/tmp/tmpjwss5_90/incident-85143047-175d-41fc-af18-a970fc2abce6 bytes=1133486 seconds=19.071967755 err=<nil>
+time=2026-12-21T05:42:23.043Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T05:42:24.712Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T05:42:27.602Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T05:42:27.673Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmp_k12c80o policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T05:42:44.752Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T05:42:45.056Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T05:42:45.061Z level=INFO msg="incident started" id=63134991-a176-4070-9351-daea6051b6b3 trigger=manual pre_events=12525 pre_seconds=17.184455398 category=manual
+time=2026-12-21T05:42:45.062Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T05:42:50.909Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T05:43:04.738Z level=INFO msg="incident persisted" id=63134991-a176-4070-9351-daea6051b6b3 state=persisted dir=/tmp/tmp_k12c80o/incident-63134991-a176-4070-9351-daea6051b6b3 bytes=995025 seconds=13.825990529 err=<nil>
+time=2026-12-21T05:43:04.740Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T05:43:07.251Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T05:43:07.253Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpxhbq01__ policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T05:43:09.257Z level=INFO msg=governor level=1 reason="kernel ring buffer lost 1 events"
+time=2026-12-21T05:43:10.255Z level=INFO msg=governor level=2 reason="emitted 370251 ev/s > budget 5000"
+time=2026-12-21T05:43:11.256Z level=INFO msg=governor level=3 reason="emitted 108869 ev/s > budget 5000"
+time=2026-12-21T05:43:12.255Z level=INFO msg=governor level=4 reason="emitted 25865 ev/s > budget 5000"
+time=2026-12-21T05:43:13.255Z level=INFO msg=governor level=5 reason="emitted 6905 ev/s > budget 5000"
+time=2026-12-21T05:43:24.406Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T05:43:24.407Z level=INFO msg=governor level=0 reason="incident capture started" from=5
+time=2026-12-21T05:43:24.407Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T05:43:24.413Z level=INFO msg="incident started" id=0e4525c3-965b-49c8-a966-cce84d5ed68c trigger=manual pre_events=321048 pre_seconds=14.642463405 category=manual
+time=2026-12-21T05:43:24.414Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T05:43:29.475Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T05:43:31.277Z level=INFO msg=governor level=1 reason="kernel ring buffer lost 703728 events"
+time=2026-12-21T05:43:32.341Z level=INFO msg=governor level=2 reason="kernel ring buffer lost 18864 events"
+time=2026-12-21T05:43:33.434Z level=INFO msg=governor level=3 reason="emitted 88240 ev/s > budget 5000"
+time=2026-12-21T05:43:34.282Z level=INFO msg=governor level=4 reason="emitted 37197 ev/s > budget 5000"
+time=2026-12-21T05:43:35.293Z level=INFO msg=governor level=5 reason="emitted 7650 ev/s > budget 5000"
+time=2026-12-21T05:44:37.291Z level=INFO msg=governor level=4 reason="load fell to 1150 ev/s; relaxing one level"
+time=2026-12-21T05:44:44.308Z level=INFO msg=governor level=5 reason="emitted 5339 ev/s > budget 5000"
+time=2026-12-21T05:44:59.133Z level=INFO msg="incident persisted" id=0e4525c3-965b-49c8-a966-cce84d5ed68c state=persisted dir=/tmp/tmpxhbq01__/incident-0e4525c3-965b-49c8-a966-cce84d5ed68c bytes=8623512 seconds=89.562165584 err=<nil>
+time=2026-12-21T05:44:59.135Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T05:45:00.614Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T05:45:00.853Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpnl3dc246 policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T05:45:17.892Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T05:45:22.473Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T05:45:22.580Z level=INFO msg="incident started" id=e158e652-a468-4117-9118-c8f1d362f910 trigger=manual pre_events=262144 pre_seconds=1.905544862 category=manual
+time=2026-12-21T05:45:22.583Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T05:45:25.107Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T05:46:54.735Z level=INFO msg="incident persisted" id=e158e652-a468-4117-9118-c8f1d362f910 state=persisted dir=/tmp/tmpnl3dc246/incident-e158e652-a468-4117-9118-c8f1d362f910 bytes=6670149 seconds=89.526884863 err=<nil>
+time=2026-12-21T05:46:54.738Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T05:46:55.825Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T05:46:55.939Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpcqkydds1 policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T05:47:03.060Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T05:47:03.530Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T05:47:03.536Z level=INFO msg="incident started" id=0d926a00-19bc-4a83-9b48-56601a3473b9 trigger=manual pre_events=262144 pre_seconds=0.310300604 category=manual
+time=2026-12-21T05:47:03.552Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T05:47:09.024Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T05:47:38.003Z level=INFO msg="incident persisted" id=0d926a00-19bc-4a83-9b48-56601a3473b9 state=persisted dir=/tmp/tmpcqkydds1/incident-0d926a00-19bc-4a83-9b48-56601a3473b9 bytes=6893810 seconds=28.979330109 err=<nil>
+time=2026-12-21T05:47:38.012Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T05:47:39.963Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T05:48:16.044Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T05:48:16.047Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpkny8zvi4 policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T05:48:18.077Z level=INFO msg=governor level=1 reason="emitted 1004766 ev/s > budget 5000"
+time=2026-12-21T05:48:19.052Z level=INFO msg=governor level=2 reason="emitted 346036 ev/s > budget 5000"
+time=2026-12-21T05:48:20.054Z level=INFO msg=governor level=3 reason="emitted 64269 ev/s > budget 5000"
+time=2026-12-21T05:48:21.055Z level=INFO msg=governor level=4 reason="emitted 22561 ev/s > budget 5000"
+time=2026-12-21T05:48:22.054Z level=INFO msg=governor level=5 reason="emitted 6767 ev/s > budget 5000"
+time=2026-12-21T05:48:23.118Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T05:48:23.119Z level=INFO msg=governor level=0 reason="incident capture started" from=5
+time=2026-12-21T05:48:23.120Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T05:48:23.121Z level=INFO msg="incident started" id=fd2448c4-a655-47b3-954a-d037642e1010 trigger=manual pre_events=322039 pre_seconds=4.805551781 category=manual
+time=2026-12-21T05:48:23.121Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T05:48:29.057Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T05:48:31.061Z level=INFO msg=governor level=1 reason="emitted 1208890 ev/s > budget 5000"
+time=2026-12-21T05:48:32.155Z level=INFO msg=governor level=2 reason="emitted 214790 ev/s > budget 5000"
+time=2026-12-21T05:48:33.104Z level=INFO msg=governor level=3 reason="emitted 64363 ev/s > budget 5000"
+time=2026-12-21T05:48:34.055Z level=INFO msg=governor level=4 reason="emitted 22813 ev/s > budget 5000"
+time=2026-12-21T05:48:35.064Z level=INFO msg=governor level=5 reason="emitted 5057 ev/s > budget 5000"
+time=2026-12-21T05:48:52.113Z level=INFO msg="incident persisted" id=fd2448c4-a655-47b3-954a-d037642e1010 state=persisted dir=/tmp/tmpkny8zvi4/incident-fd2448c4-a655-47b3-954a-d037642e1010 bytes=8802115 seconds=23.001871241 err=<nil>
+time=2026-12-21T05:48:52.121Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T05:48:54.056Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T05:49:22.075Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T05:49:22.135Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmp1veselmn policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T05:49:29.220Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T05:49:29.262Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T05:49:29.270Z level=INFO msg="incident started" id=0d051e02-2179-4b5f-9ca9-4bc2dc99e100 trigger=manual pre_events=3923 pre_seconds=7.110296607 category=manual
+time=2026-12-21T05:49:29.271Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T05:49:35.215Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T05:49:36.996Z level=INFO msg="incident persisted" id=0d051e02-2179-4b5f-9ca9-4bc2dc99e100 state=persisted dir=/tmp/tmp1veselmn/incident-0d051e02-2179-4b5f-9ca9-4bc2dc99e100 bytes=512835 seconds=1.756698512 err=<nil>
+time=2026-12-21T05:49:37.006Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T05:49:38.135Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T05:49:41.320Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T05:49:41.329Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmp71nhy0_4 policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T05:49:48.453Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T05:49:48.475Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T05:49:48.479Z level=INFO msg="incident started" id=1c6eea1d-24c8-43f1-b6f9-1a56803b6c42 trigger=manual pre_events=4176 pre_seconds=7.558041492 category=manual
+time=2026-12-21T05:49:48.510Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T05:49:54.341Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T05:49:57.461Z level=INFO msg="incident persisted" id=1c6eea1d-24c8-43f1-b6f9-1a56803b6c42 state=persisted dir=/tmp/tmp71nhy0_4/incident-1c6eea1d-24c8-43f1-b6f9-1a56803b6c42 bytes=565947 seconds=3.067037199 err=<nil>
+time=2026-12-21T05:49:57.467Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T05:49:59.655Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T05:49:59.683Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpubsancml policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T05:50:11.736Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T05:50:12.373Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T05:50:12.378Z level=INFO msg="incident started" id=47edfbdb-645d-4a49-a8e7-2e7f6a1eb1ae trigger=manual pre_events=262144 pre_seconds=0.483732502 category=manual
+time=2026-12-21T05:50:12.379Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T05:50:17.715Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T05:50:38.316Z level=INFO msg="incident persisted" id=47edfbdb-645d-4a49-a8e7-2e7f6a1eb1ae state=persisted dir=/tmp/tmpubsancml/incident-47edfbdb-645d-4a49-a8e7-2e7f6a1eb1ae bytes=6780231 seconds=20.598651807 err=<nil>
+time=2026-12-21T05:50:38.321Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T05:50:39.674Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T05:51:08.298Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T05:51:08.301Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmp9put5kyx policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T05:51:10.323Z level=INFO msg=governor level=1 reason="kernel ring buffer lost 102186 events"
+time=2026-12-21T05:51:11.305Z level=INFO msg=governor level=2 reason="emitted 281995 ev/s > budget 5000"
+time=2026-12-21T05:51:12.306Z level=INFO msg=governor level=3 reason="emitted 56303 ev/s > budget 5000"
+time=2026-12-21T05:51:13.325Z level=INFO msg=governor level=4 reason="emitted 20381 ev/s > budget 5000"
+time=2026-12-21T05:51:15.305Z level=INFO msg=governor level=5 reason="emitted 5320 ev/s > budget 5000"
+time=2026-12-21T05:51:20.457Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T05:51:20.530Z level=INFO msg=governor level=0 reason="incident capture started" from=5
+time=2026-12-21T05:51:20.562Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T05:51:20.577Z level=INFO msg="incident started" id=2eda797c-7806-498f-9673-9eb51f87434f trigger=manual pre_events=321559 pre_seconds=10.057683735 category=manual
+time=2026-12-21T05:51:20.583Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T05:51:26.329Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T05:51:28.345Z level=INFO msg=governor level=1 reason="emitted 681321 ev/s > budget 5000"
+time=2026-12-21T05:51:29.307Z level=INFO msg=governor level=2 reason="emitted 174675 ev/s > budget 5000"
+time=2026-12-21T05:51:30.359Z level=INFO msg=governor level=3 reason="emitted 45394 ev/s > budget 5000"
+time=2026-12-21T05:51:31.321Z level=INFO msg=governor level=4 reason="emitted 12563 ev/s > budget 5000"
+time=2026-12-21T05:51:33.306Z level=INFO msg=governor level=5 reason="emitted 5120 ev/s > budget 5000"
+time=2026-12-21T05:51:51.516Z level=INFO msg="incident persisted" id=2eda797c-7806-498f-9673-9eb51f87434f state=persisted dir=/tmp/tmp9put5kyx/incident-2eda797c-7806-498f-9673-9eb51f87434f bytes=8338687 seconds=25.101122936 err=<nil>
+time=2026-12-21T05:51:51.522Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T05:51:53.300Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T05:52:19.125Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T05:52:19.168Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpbg8lv_47 policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T05:52:31.233Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T05:52:31.260Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T05:52:31.288Z level=INFO msg="incident started" id=81c03c4c-293e-46b9-ae3b-633bd38d258a trigger=manual pre_events=8877 pre_seconds=12.072022665 category=manual
+time=2026-12-21T05:52:31.305Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T05:52:37.203Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T05:52:38.723Z level=INFO msg="incident persisted" id=81c03c4c-293e-46b9-ae3b-633bd38d258a state=persisted dir=/tmp/tmpbg8lv_47/incident-81c03c4c-293e-46b9-ae3b-633bd38d258a bytes=758847 seconds=1.519383775 err=<nil>
+time=2026-12-21T05:52:38.728Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T05:52:40.169Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T05:52:41.530Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T05:52:41.533Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmp1hqxa0uc policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T05:52:53.607Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T05:52:53.609Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T05:52:53.610Z level=INFO msg="incident started" id=1390014f-7c0c-4e8b-a6cd-63b5074196d1 trigger=manual pre_events=8612 pre_seconds=12.273524141 category=manual
+time=2026-12-21T05:52:53.611Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T05:52:59.539Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T05:53:01.012Z level=INFO msg="incident persisted" id=1390014f-7c0c-4e8b-a6cd-63b5074196d1 state=persisted dir=/tmp/tmp1hqxa0uc/incident-1390014f-7c0c-4e8b-a6cd-63b5074196d1 bytes=863120 seconds=1.419482719 err=<nil>
+time=2026-12-21T05:53:01.037Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T05:53:02.537Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T05:53:03.668Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T05:53:03.724Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpw30wdn28 policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T05:53:40.742Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T05:53:41.958Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T05:53:41.971Z level=INFO msg="incident started" id=beb7fbcf-16b0-4d6b-b4da-2c83f22f8055 trigger=manual pre_events=262144 pre_seconds=0.738940955 category=manual
+time=2026-12-21T05:53:41.973Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T05:53:46.735Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T05:54:02.954Z level=INFO msg="incident persisted" id=beb7fbcf-16b0-4d6b-b4da-2c83f22f8055 state=persisted dir=/tmp/tmpw30wdn28/incident-beb7fbcf-16b0-4d6b-b4da-2c83f22f8055 bytes=6677123 seconds=16.215320471 err=<nil>
+time=2026-12-21T05:54:02.956Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T05:54:04.721Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T05:54:33.480Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T05:54:33.485Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmp6pu1u8h4 policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T05:54:35.505Z level=INFO msg=governor level=1 reason="emitted 655417 ev/s > budget 5000"
+time=2026-12-21T05:54:36.503Z level=INFO msg=governor level=2 reason="emitted 197467 ev/s > budget 5000"
+time=2026-12-21T05:54:37.502Z level=INFO msg=governor level=3 reason="emitted 54991 ev/s > budget 5000"
+time=2026-12-21T05:54:38.496Z level=INFO msg=governor level=4 reason="emitted 14896 ev/s > budget 5000"
+time=2026-12-21T05:55:10.544Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T05:55:10.545Z level=INFO msg=governor level=0 reason="incident capture started" from=4
+time=2026-12-21T05:55:10.562Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T05:55:10.594Z level=INFO msg="incident started" id=4ec59330-8881-4445-92ba-e2c37c035654 trigger=manual pre_events=321650 pre_seconds=9.749092912 category=manual
+time=2026-12-21T05:55:10.603Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T05:55:16.489Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T05:55:18.488Z level=INFO msg=governor level=1 reason="emitted 1124321 ev/s > budget 5000"
+time=2026-12-21T05:55:19.486Z level=INFO msg=governor level=2 reason="emitted 319466 ev/s > budget 5000"
+time=2026-12-21T05:55:20.488Z level=INFO msg=governor level=3 reason="emitted 78568 ev/s > budget 5000"
+time=2026-12-21T05:55:21.488Z level=INFO msg=governor level=4 reason="emitted 22548 ev/s > budget 5000"
+time=2026-12-21T05:55:22.487Z level=INFO msg=governor level=5 reason="emitted 6100 ev/s > budget 5000"
+time=2026-12-21T05:55:41.315Z level=INFO msg="incident persisted" id=4ec59330-8881-4445-92ba-e2c37c035654 state=persisted dir=/tmp/tmp6pu1u8h4/incident-4ec59330-8881-4445-92ba-e2c37c035654 bytes=10545734 seconds=24.777768635 err=<nil>
+time=2026-12-21T05:55:41.317Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T05:55:42.484Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T05:56:16.959Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T05:56:17.014Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpgcvwwuju policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T05:56:54.192Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T05:56:54.242Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T05:56:54.244Z level=INFO msg="incident started" id=cfc64162-f298-41ad-8fbe-17f18e842d90 trigger=manual pre_events=29233 pre_seconds=37.190134298 category=manual
+time=2026-12-21T05:56:54.245Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T05:57:00.071Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T05:57:03.009Z level=INFO msg="incident persisted" id=cfc64162-f298-41ad-8fbe-17f18e842d90 state=persisted dir=/tmp/tmpgcvwwuju/incident-cfc64162-f298-41ad-8fbe-17f18e842d90 bytes=1537054 seconds=2.925820524 err=<nil>
+time=2026-12-21T05:57:03.012Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T05:57:04.026Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T05:57:06.919Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T05:57:06.920Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpalphywi4 policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T05:57:43.991Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T05:57:44.000Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T05:57:44.003Z level=INFO msg="incident started" id=4e693d7c-49c4-4b4a-a8d0-8610adcbebf8 trigger=manual pre_events=31020 pre_seconds=33.447372888 category=manual
+time=2026-12-21T05:57:44.004Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T05:57:49.922Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T05:57:53.938Z level=INFO msg="incident persisted" id=4e693d7c-49c4-4b4a-a8d0-8610adcbebf8 state=persisted dir=/tmp/tmpalphywi4/incident-4e693d7c-49c4-4b4a-a8d0-8610adcbebf8 bytes=1580672 seconds=3.960192748 err=<nil>
+time=2026-12-21T05:57:53.940Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T05:57:55.922Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T05:57:59.067Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T05:57:59.121Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpnhi92_5x policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T05:58:16.203Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T05:58:19.636Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T05:58:19.637Z level=INFO msg="incident started" id=83192749-4d7a-45f6-89be-607d7cb409f6 trigger=manual pre_events=262144 pre_seconds=0.859743771 category=manual
+time=2026-12-21T05:58:19.639Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T05:58:22.440Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T05:59:51.015Z level=INFO msg="incident persisted" id=83192749-4d7a-45f6-89be-607d7cb409f6 state=persisted dir=/tmp/tmpnhi92_5x/incident-83192749-4d7a-45f6-89be-607d7cb409f6 bytes=6755072 seconds=88.49248965 err=<nil>
+time=2026-12-21T05:59:51.017Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T05:59:51.748Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T05:59:51.754Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpacrrkzya policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T05:59:53.768Z level=INFO msg=governor level=1 reason="kernel ring buffer lost 223 events"
+time=2026-12-21T05:59:54.768Z level=INFO msg=governor level=2 reason="emitted 229866 ev/s > budget 5000"
+time=2026-12-21T05:59:55.761Z level=INFO msg=governor level=3 reason="emitted 69356 ev/s > budget 5000"
+time=2026-12-21T05:59:56.759Z level=INFO msg=governor level=4 reason="emitted 13219 ev/s > budget 5000"
+time=2026-12-21T06:00:08.813Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T06:00:08.817Z level=INFO msg=governor level=0 reason="incident capture started" from=4
+time=2026-12-21T06:00:08.914Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T06:00:08.917Z level=INFO msg="incident started" id=c0d1026d-115a-4953-b1ca-7d3e9b3c4b67 trigger=manual pre_events=322021 pre_seconds=14.972973536 category=manual
+time=2026-12-21T06:00:08.918Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T06:00:13.854Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T06:00:15.769Z level=INFO msg=governor level=1 reason="kernel ring buffer lost 832141 events"
+time=2026-12-21T06:00:16.818Z level=INFO msg=governor level=2 reason="kernel ring buffer lost 21115 events"
+time=2026-12-21T06:00:17.821Z level=INFO msg=governor level=3 reason="emitted 71563 ev/s > budget 5000"
+time=2026-12-21T06:00:18.866Z level=INFO msg=governor level=4 reason="emitted 15295 ev/s > budget 5000"
+time=2026-12-21T06:00:19.857Z level=INFO msg=governor level=5 reason="emitted 5114 ev/s > budget 5000"
+time=2026-12-21T06:01:42.398Z level=INFO msg="incident persisted" id=c0d1026d-115a-4953-b1ca-7d3e9b3c4b67 state=persisted dir=/tmp/tmpacrrkzya/incident-c0d1026d-115a-4953-b1ca-7d3e9b3c4b67 bytes=8715588 seconds=88.372296835 err=<nil>
+time=2026-12-21T06:01:42.399Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T06:01:43.244Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T06:01:43.341Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpy747m1so policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T06:02:00.489Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T06:02:00.735Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T06:02:00.871Z level=INFO msg="incident started" id=5ab43437-1670-483c-9f00-5599648785c0 trigger=manual pre_events=10344 pre_seconds=17.296026535 category=manual
+time=2026-12-21T06:02:00.966Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T06:02:06.965Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T06:02:20.131Z level=INFO msg="incident persisted" id=5ab43437-1670-483c-9f00-5599648785c0 state=persisted dir=/tmp/tmpy747m1so/incident-5ab43437-1670-483c-9f00-5599648785c0 bytes=817450 seconds=12.975252774 err=<nil>
+time=2026-12-21T06:02:20.132Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T06:02:21.344Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T06:02:23.131Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T06:02:23.133Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpv7el7dy0 policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T06:02:40.372Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T06:02:40.376Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T06:02:40.477Z level=INFO msg="incident started" id=d2bc64d8-925e-41a7-98cf-23e8e43de916 trigger=manual pre_events=13218 pre_seconds=17.446759802 category=manual
+time=2026-12-21T06:02:40.479Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T06:02:46.176Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T06:03:02.098Z level=INFO msg="incident persisted" id=d2bc64d8-925e-41a7-98cf-23e8e43de916 state=persisted dir=/tmp/tmpv7el7dy0/incident-d2bc64d8-925e-41a7-98cf-23e8e43de916 bytes=1010966 seconds=15.825312645 err=<nil>
+time=2026-12-21T06:03:02.102Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T06:03:03.127Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T06:03:05.421Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T06:03:05.423Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmp8q26j1ti policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T06:03:12.481Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T06:03:12.490Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T06:03:12.498Z level=INFO msg="incident started" id=17cf8ee6-c58d-4cef-9384-c7accd3ee0d2 trigger=manual pre_events=4920 pre_seconds=7.273364087 category=manual
+time=2026-12-21T06:03:12.499Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T06:03:18.440Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T06:03:20.396Z level=INFO msg="incident persisted" id=17cf8ee6-c58d-4cef-9384-c7accd3ee0d2 state=persisted dir=/tmp/tmp8q26j1ti/incident-17cf8ee6-c58d-4cef-9384-c7accd3ee0d2 bytes=774629 seconds=1.896499573 err=<nil>
+time=2026-12-21T06:03:20.420Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T06:03:21.431Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T06:03:23.612Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T06:03:23.656Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmppbs0l15t policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T06:03:30.683Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T06:03:30.686Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T06:03:30.687Z level=INFO msg="incident started" id=83022e57-820f-4f65-b68d-4b5f9caae566 trigger=manual pre_events=4055 pre_seconds=7.027651534 category=manual
+time=2026-12-21T06:03:30.688Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T06:03:36.680Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T06:03:38.575Z level=INFO msg="incident persisted" id=83022e57-820f-4f65-b68d-4b5f9caae566 state=persisted dir=/tmp/tmppbs0l15t/incident-83022e57-820f-4f65-b68d-4b5f9caae566 bytes=606979 seconds=1.8930378399999999 err=<nil>
+time=2026-12-21T06:03:38.576Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T06:03:39.658Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T06:03:41.273Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T06:03:41.275Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmp98b6k7kg policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T06:03:43.284Z level=INFO msg=governor level=1 reason="emitted 1298921 ev/s > budget 5000"
+time=2026-12-21T06:03:44.279Z level=INFO msg=governor level=2 reason="emitted 301867 ev/s > budget 5000"
+time=2026-12-21T06:03:45.287Z level=INFO msg=governor level=3 reason="emitted 73310 ev/s > budget 5000"
+time=2026-12-21T06:03:46.294Z level=INFO msg=governor level=4 reason="emitted 20417 ev/s > budget 5000"
+time=2026-12-21T06:03:48.279Z level=INFO msg=governor level=5 reason="emitted 5076 ev/s > budget 5000"
+time=2026-12-21T06:03:48.343Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T06:03:48.345Z level=INFO msg=governor level=0 reason="incident capture started" from=5
+time=2026-12-21T06:03:48.346Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T06:03:48.347Z level=INFO msg="incident started" id=ab2663a7-a4a6-41ab-96f7-d38ae6d7851a trigger=manual pre_events=320128 pre_seconds=4.751398781 category=manual
+time=2026-12-21T06:03:48.348Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T06:03:54.287Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T06:03:56.279Z level=INFO msg=governor level=1 reason="emitted 982985 ev/s > budget 5000"
+time=2026-12-21T06:03:57.305Z level=INFO msg=governor level=2 reason="emitted 288418 ev/s > budget 5000"
+time=2026-12-21T06:03:58.279Z level=INFO msg=governor level=3 reason="emitted 74927 ev/s > budget 5000"
+time=2026-12-21T06:03:59.291Z level=INFO msg=governor level=4 reason="emitted 18171 ev/s > budget 5000"
+time=2026-12-21T06:04:13.281Z level=INFO msg=governor level=5 reason="emitted 5769 ev/s > budget 5000"
+time=2026-12-21T06:04:20.765Z level=INFO msg="incident persisted" id=ab2663a7-a4a6-41ab-96f7-d38ae6d7851a state=persisted dir=/tmp/tmp98b6k7kg/incident-ab2663a7-a4a6-41ab-96f7-d38ae6d7851a bytes=8312552 seconds=26.395856927 err=<nil>
+time=2026-12-21T06:04:20.770Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T06:04:22.277Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T06:04:48.521Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T06:04:48.569Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmp7__383da policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T06:04:55.646Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T06:04:56.387Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T06:04:56.403Z level=INFO msg="incident started" id=fffa470b-effa-418d-80dc-ababec6e9b6b trigger=manual pre_events=262144 pre_seconds=0.484325039 category=manual
+time=2026-12-21T06:04:56.416Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T06:05:01.630Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T06:05:19.158Z level=INFO msg="incident persisted" id=fffa470b-effa-418d-80dc-ababec6e9b6b state=persisted dir=/tmp/tmp7__383da/incident-fffa470b-effa-418d-80dc-ababec6e9b6b bytes=6427421 seconds=17.511595146 err=<nil>
+time=2026-12-21T06:05:19.161Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T06:05:20.571Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T06:05:47.089Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T06:05:47.091Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpavw0vobj policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T06:05:59.158Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T06:05:59.164Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T06:05:59.165Z level=INFO msg="incident started" id=acf1bc18-e4a8-4e74-84e0-611905688217 trigger=manual pre_events=8984 pre_seconds=12.242352222 category=manual
+time=2026-12-21T06:05:59.166Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T06:06:05.098Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T06:06:07.452Z level=INFO msg="incident persisted" id=acf1bc18-e4a8-4e74-84e0-611905688217 state=persisted dir=/tmp/tmpavw0vobj/incident-acf1bc18-e4a8-4e74-84e0-611905688217 bytes=893859 seconds=2.301256197 err=<nil>
+time=2026-12-21T06:06:07.457Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T06:06:09.094Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T06:06:10.016Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T06:06:10.059Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpo39dr5kr policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T06:06:22.160Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T06:06:22.171Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T06:06:22.176Z level=INFO msg="incident started" id=c647f681-7950-4779-8bb3-3f27d7cd7cdc trigger=manual pre_events=10339 pre_seconds=12.102210493 category=manual
+time=2026-12-21T06:06:22.177Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T06:06:28.090Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T06:06:29.694Z level=INFO msg="incident persisted" id=c647f681-7950-4779-8bb3-3f27d7cd7cdc state=persisted dir=/tmp/tmpo39dr5kr/incident-c647f681-7950-4779-8bb3-3f27d7cd7cdc bytes=1001425 seconds=1.5980193649999999 err=<nil>
+time=2026-12-21T06:06:29.695Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T06:06:31.062Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T06:06:32.171Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T06:06:32.172Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmp8fvpjc65 policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T06:06:34.204Z level=INFO msg=governor level=1 reason="emitted 1742109 ev/s > budget 5000"
+time=2026-12-21T06:06:35.177Z level=INFO msg=governor level=2 reason="emitted 414531 ev/s > budget 5000"
+time=2026-12-21T06:06:36.177Z level=INFO msg=governor level=3 reason="emitted 101705 ev/s > budget 5000"
+time=2026-12-21T06:06:37.210Z level=INFO msg=governor level=4 reason="emitted 29996 ev/s > budget 5000"
+time=2026-12-21T06:06:38.177Z level=INFO msg=governor level=5 reason="emitted 7723 ev/s > budget 5000"
+time=2026-12-21T06:06:44.244Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T06:06:44.245Z level=INFO msg=governor level=0 reason="incident capture started" from=5
+time=2026-12-21T06:06:44.246Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T06:06:44.247Z level=INFO msg="incident started" id=70599a00-7232-49e0-96a1-59dc90a63e09 trigger=manual pre_events=321190 pre_seconds=9.447620314 category=manual
+time=2026-12-21T06:06:44.247Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T06:06:50.176Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T06:06:52.174Z level=INFO msg=governor level=1 reason="emitted 1259163 ev/s > budget 5000"
+time=2026-12-21T06:06:53.173Z level=INFO msg=governor level=2 reason="emitted 287517 ev/s > budget 5000"
+time=2026-12-21T06:06:54.175Z level=INFO msg=governor level=3 reason="emitted 85702 ev/s > budget 5000"
+time=2026-12-21T06:06:55.173Z level=INFO msg=governor level=4 reason="emitted 19877 ev/s > budget 5000"
+time=2026-12-21T06:06:56.175Z level=INFO msg=governor level=5 reason="emitted 5788 ev/s > budget 5000"
+time=2026-12-21T06:07:12.420Z level=INFO msg="incident persisted" id=70599a00-7232-49e0-96a1-59dc90a63e09 state=persisted dir=/tmp/tmp8fvpjc65/incident-70599a00-7232-49e0-96a1-59dc90a63e09 bytes=8454260 seconds=22.176722379 err=<nil>
+time=2026-12-21T06:07:12.421Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T06:07:14.174Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T06:07:50.925Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T06:07:50.994Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpt682cqeq policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T06:08:03.062Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T06:08:03.553Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T06:08:03.557Z level=INFO msg="incident started" id=f534107e-0539-4497-91c5-9472e925ed92 trigger=manual pre_events=262144 pre_seconds=0.403041214 category=manual
+time=2026-12-21T06:08:03.558Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T06:08:09.015Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T06:08:30.994Z level=INFO msg="incident persisted" id=f534107e-0539-4497-91c5-9472e925ed92 state=persisted dir=/tmp/tmpt682cqeq/incident-f534107e-0539-4497-91c5-9472e925ed92 bytes=6471059 seconds=21.96999623 err=<nil>
+time=2026-12-21T06:08:30.995Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T06:08:31.995Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T06:09:02.847Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T06:09:02.849Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmp8nj4p7tu policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T06:09:40.134Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T06:09:40.184Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T06:09:40.193Z level=INFO msg="incident started" id=baeda485-a7fd-4fad-a9d6-aa6796f9d61a trigger=manual pre_events=25010 pre_seconds=37.567562013 category=manual
+time=2026-12-21T06:09:40.194Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T06:09:45.923Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T06:09:50.838Z level=INFO msg="incident persisted" id=baeda485-a7fd-4fad-a9d6-aa6796f9d61a state=persisted dir=/tmp/tmp8nj4p7tu/incident-baeda485-a7fd-4fad-a9d6-aa6796f9d61a bytes=1238388 seconds=4.852219768 err=<nil>
+time=2026-12-21T06:09:50.854Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T06:09:52.850Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T06:09:56.021Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T06:09:56.231Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmppz1vtee4 policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T06:10:33.322Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T06:10:33.380Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T06:10:33.383Z level=INFO msg="incident started" id=51cdb913-0d9a-4d43-aec8-d13beb5eda51 trigger=manual pre_events=30413 pre_seconds=37.105895499 category=manual
+time=2026-12-21T06:10:33.384Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T06:10:39.265Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T06:10:43.192Z level=INFO msg="incident persisted" id=51cdb913-0d9a-4d43-aec8-d13beb5eda51 state=persisted dir=/tmp/tmppz1vtee4/incident-51cdb913-0d9a-4d43-aec8-d13beb5eda51 bytes=1548607 seconds=3.918071678 err=<nil>
+time=2026-12-21T06:10:43.194Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T06:10:44.230Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T06:10:48.505Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T06:10:48.512Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmphdp1s4ed policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T06:10:50.539Z level=INFO msg=governor level=1 reason="emitted 817113 ev/s > budget 5000"
+time=2026-12-21T06:10:51.552Z level=INFO msg=governor level=2 reason="emitted 221200 ev/s > budget 5000"
+time=2026-12-21T06:10:52.526Z level=INFO msg=governor level=3 reason="emitted 52625 ev/s > budget 5000"
+time=2026-12-21T06:10:53.525Z level=INFO msg=governor level=4 reason="emitted 12029 ev/s > budget 5000"
+time=2026-12-21T06:10:55.520Z level=INFO msg=governor level=5 reason="emitted 5128 ev/s > budget 5000"
+time=2026-12-21T06:11:25.639Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T06:11:25.648Z level=INFO msg=governor level=0 reason="incident capture started" from=5
+time=2026-12-21T06:11:25.649Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T06:11:25.665Z level=INFO msg="incident started" id=edf72049-9268-4b1d-ae7d-b2375344175f trigger=manual pre_events=321472 pre_seconds=35.099932088 category=manual
+time=2026-12-21T06:11:25.667Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T06:11:31.524Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T06:11:33.519Z level=INFO msg=governor level=1 reason="emitted 1231852 ev/s > budget 5000"
+time=2026-12-21T06:11:34.517Z level=INFO msg=governor level=2 reason="emitted 338527 ev/s > budget 5000"
+time=2026-12-21T06:11:35.518Z level=INFO msg=governor level=3 reason="emitted 89158 ev/s > budget 5000"
+time=2026-12-21T06:11:36.558Z level=INFO msg=governor level=4 reason="emitted 24409 ev/s > budget 5000"
+time=2026-12-21T06:11:37.526Z level=INFO msg=governor level=5 reason="emitted 6426 ev/s > budget 5000"
+time=2026-12-21T06:11:51.539Z level=INFO msg="incident persisted" id=edf72049-9268-4b1d-ae7d-b2375344175f state=persisted dir=/tmp/tmphdp1s4ed/incident-edf72049-9268-4b1d-ae7d-b2375344175f bytes=8484206 seconds=19.944004119 err=<nil>
+time=2026-12-21T06:11:51.540Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T06:11:53.516Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T06:12:17.557Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T06:12:17.616Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpkrdmihrb policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T06:12:54.726Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T06:12:55.105Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T06:12:55.106Z level=INFO msg="incident started" id=2630394c-65f9-4d05-9f52-acd6ee32f906 trigger=manual pre_events=262144 pre_seconds=0.312892392 category=manual
+time=2026-12-21T06:12:55.107Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T06:13:00.663Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T06:13:19.794Z level=INFO msg="incident persisted" id=2630394c-65f9-4d05-9f52-acd6ee32f906 state=persisted dir=/tmp/tmpkrdmihrb/incident-2630394c-65f9-4d05-9f52-acd6ee32f906 bytes=6827289 seconds=19.121027025 err=<nil>
+time=2026-12-21T06:13:19.799Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T06:13:21.631Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T06:13:41.038Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T06:13:41.040Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpxlntgr95 policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T06:13:58.148Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T06:13:58.149Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T06:13:58.149Z level=INFO msg="incident started" id=7ab3368c-6fe4-4a28-9d0e-afa8082ec9e1 trigger=manual pre_events=16086 pre_seconds=17.254917765 category=manual
+time=2026-12-21T06:13:58.150Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T06:14:04.111Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T06:14:20.981Z level=INFO msg="incident persisted" id=7ab3368c-6fe4-4a28-9d0e-afa8082ec9e1 state=persisted dir=/tmp/tmpxlntgr95/incident-7ab3368c-6fe4-4a28-9d0e-afa8082ec9e1 bytes=1217201 seconds=16.776034073 err=<nil>
+time=2026-12-21T06:14:20.982Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T06:14:22.045Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T06:14:24.188Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T06:14:24.243Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpvpho8s0t policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T06:14:41.340Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T06:14:41.443Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T06:14:41.447Z level=INFO msg="incident started" id=5617db0a-7a13-4321-811b-610ccf3b4a51 trigger=manual pre_events=13585 pre_seconds=17.10125983 category=manual
+time=2026-12-21T06:14:41.448Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T06:14:47.405Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T06:15:03.584Z level=INFO msg="incident persisted" id=5617db0a-7a13-4321-811b-610ccf3b4a51 state=persisted dir=/tmp/tmpvpho8s0t/incident-5617db0a-7a13-4321-811b-610ccf3b4a51 bytes=946691 seconds=16.080397783 err=<nil>
+time=2026-12-21T06:15:03.585Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T06:15:05.245Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T06:15:06.214Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T06:15:06.216Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmphrkhaubu policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T06:15:08.230Z level=INFO msg=governor level=1 reason="emitted 1332258 ev/s > budget 5000"
+time=2026-12-21T06:15:09.219Z level=INFO msg=governor level=2 reason="emitted 317857 ev/s > budget 5000"
+time=2026-12-21T06:15:10.222Z level=INFO msg=governor level=3 reason="emitted 78158 ev/s > budget 5000"
+time=2026-12-21T06:15:11.220Z level=INFO msg=governor level=4 reason="emitted 20915 ev/s > budget 5000"
+time=2026-12-21T06:15:12.221Z level=INFO msg=governor level=5 reason="emitted 6721 ev/s > budget 5000"
+time=2026-12-21T06:15:23.384Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T06:15:23.386Z level=INFO msg=governor level=0 reason="incident capture started" from=5
+time=2026-12-21T06:15:23.387Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T06:15:23.480Z level=INFO msg="incident started" id=7a76782c-2bca-4b6c-9643-0773b273bbf7 trigger=manual pre_events=320193 pre_seconds=14.787085005 category=manual
+time=2026-12-21T06:15:23.482Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T06:15:29.319Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T06:15:31.222Z level=INFO msg=governor level=1 reason="kernel ring buffer lost 1198407 events"
+time=2026-12-21T06:15:32.269Z level=INFO msg=governor level=2 reason="kernel ring buffer lost 86356 events"
+time=2026-12-21T06:15:33.300Z level=INFO msg=governor level=3 reason="kernel ring buffer lost 496 events"
+time=2026-12-21T06:15:34.255Z level=INFO msg=governor level=4 reason="emitted 27284 ev/s > budget 5000"
+time=2026-12-21T06:15:35.273Z level=INFO msg=governor level=5 reason="emitted 7961 ev/s > budget 5000"
+time=2026-12-21T06:16:55.673Z level=INFO msg="incident persisted" id=7a76782c-2bca-4b6c-9643-0773b273bbf7 state=persisted dir=/tmp/tmphrkhaubu/incident-7a76782c-2bca-4b6c-9643-0773b273bbf7 bytes=8927178 seconds=86.240425655 err=<nil>
+time=2026-12-21T06:16:55.674Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T06:16:56.413Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T06:16:56.467Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpl1evtm7x policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T06:17:13.610Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T06:17:16.718Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T06:17:16.824Z level=INFO msg="incident started" id=f7bc6b06-7aee-46d5-8841-e12c2a21605d trigger=manual pre_events=262144 pre_seconds=0.717374241 category=manual
+time=2026-12-21T06:17:16.825Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T06:17:19.607Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T06:18:47.834Z level=INFO msg="incident persisted" id=f7bc6b06-7aee-46d5-8841-e12c2a21605d state=persisted dir=/tmp/tmpl1evtm7x/incident-f7bc6b06-7aee-46d5-8841-e12c2a21605d bytes=5882742 seconds=88.229803889 err=<nil>
+time=2026-12-21T06:18:47.835Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T06:19:38.304Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T06:19:38.306Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpdcxufthu policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T06:19:40.327Z level=INFO msg=governor level=1 reason="emitted 1741176 ev/s > budget 5000"
+time=2026-12-21T06:19:41.306Z level=INFO msg=governor level=2 reason="emitted 373939 ev/s > budget 5000"
+time=2026-12-21T06:19:42.311Z level=INFO msg=governor level=3 reason="emitted 85856 ev/s > budget 5000"
+time=2026-12-21T06:19:43.307Z level=INFO msg=governor level=4 reason="emitted 27624 ev/s > budget 5000"
+time=2026-12-21T06:19:44.308Z level=INFO msg=governor level=5 reason="emitted 6375 ev/s > budget 5000"
+time=2026-12-21T06:19:55.444Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T06:19:55.448Z level=INFO msg=governor level=0 reason="incident capture started" from=5
+time=2026-12-21T06:19:55.449Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T06:19:55.451Z level=INFO msg="incident started" id=0d94911e-9b32-4bc9-a6aa-181fc453cdbf trigger=manual pre_events=320521 pre_seconds=14.585563262 category=manual
+time=2026-12-21T06:19:55.452Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T06:20:01.360Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T06:20:03.307Z level=INFO msg=governor level=1 reason="emitted 1218341 ev/s > budget 5000"
+time=2026-12-21T06:20:04.308Z level=INFO msg=governor level=2 reason="emitted 300344 ev/s > budget 5000"
+time=2026-12-21T06:20:05.306Z level=INFO msg=governor level=3 reason="emitted 78607 ev/s > budget 5000"
+time=2026-12-21T06:20:06.308Z level=INFO msg=governor level=4 reason="emitted 23097 ev/s > budget 5000"
+time=2026-12-21T06:20:07.307Z level=INFO msg=governor level=5 reason="emitted 5208 ev/s > budget 5000"
+time=2026-12-21T06:20:22.777Z level=INFO msg="incident persisted" id=0d94911e-9b32-4bc9-a6aa-181fc453cdbf state=persisted dir=/tmp/tmpdcxufthu/incident-0d94911e-9b32-4bc9-a6aa-181fc453cdbf bytes=8766116 seconds=21.347690548 err=<nil>
+time=2026-12-21T06:20:22.780Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T06:20:24.282Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T06:20:51.643Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T06:20:51.746Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpvogict3t policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T06:21:08.897Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T06:21:11.436Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T06:21:11.443Z level=INFO msg="incident started" id=d03addb9-e293-448a-974a-cfd702d35faa trigger=manual pre_events=262144 pre_seconds=0.569981072 category=manual
+time=2026-12-21T06:21:11.534Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T06:21:15.009Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T06:21:31.749Z level=INFO msg="incident persisted" id=d03addb9-e293-448a-974a-cfd702d35faa state=persisted dir=/tmp/tmpvogict3t/incident-d03addb9-e293-448a-974a-cfd702d35faa bytes=7061978 seconds=16.630955665 err=<nil>
+time=2026-12-21T06:21:31.753Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T06:21:32.760Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T06:21:52.927Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T06:21:52.970Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmp_o7u9wux policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T06:22:10.119Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T06:22:13.857Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T06:22:13.859Z level=INFO msg="incident started" id=3dbe0b7e-ebec-4793-91d8-ef2202347073 trigger=manual pre_events=262144 pre_seconds=0.811185789 category=manual
+time=2026-12-21T06:22:13.860Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T06:22:16.077Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T06:22:32.986Z level=INFO msg="incident persisted" id=3dbe0b7e-ebec-4793-91d8-ef2202347073 state=persisted dir=/tmp/tmp_o7u9wux/incident-3dbe0b7e-ebec-4793-91d8-ef2202347073 bytes=6392590 seconds=16.811837445 err=<nil>
+time=2026-12-21T06:22:32.994Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T06:22:34.977Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T06:22:50.877Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T06:22:50.879Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmphic6vm7s policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T06:22:52.901Z level=INFO msg=governor level=1 reason="emitted 1146596 ev/s > budget 5000"
+time=2026-12-21T06:22:53.885Z level=INFO msg=governor level=2 reason="emitted 294954 ev/s > budget 5000"
+time=2026-12-21T06:22:54.887Z level=INFO msg=governor level=3 reason="emitted 74123 ev/s > budget 5000"
+time=2026-12-21T06:22:55.885Z level=INFO msg=governor level=4 reason="emitted 22145 ev/s > budget 5000"
+time=2026-12-21T06:22:56.887Z level=INFO msg=governor level=5 reason="emitted 7049 ev/s > budget 5000"
+time=2026-12-21T06:23:07.978Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T06:23:07.979Z level=INFO msg=governor level=0 reason="incident capture started" from=5
+time=2026-12-21T06:23:07.980Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T06:23:07.981Z level=INFO msg="incident started" id=8afad838-cfab-4a9f-90e2-93d1c7466b0d trigger=manual pre_events=320619 pre_seconds=14.607897521 category=manual
+time=2026-12-21T06:23:07.982Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T06:23:13.933Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T06:23:15.887Z level=INFO msg=governor level=1 reason="emitted 1260198 ev/s > budget 5000"
+time=2026-12-21T06:23:16.885Z level=INFO msg=governor level=2 reason="emitted 320188 ev/s > budget 5000"
+time=2026-12-21T06:23:17.898Z level=INFO msg=governor level=3 reason="emitted 84253 ev/s > budget 5000"
+time=2026-12-21T06:23:18.885Z level=INFO msg=governor level=4 reason="emitted 23509 ev/s > budget 5000"
+time=2026-12-21T06:23:21.884Z level=INFO msg=governor level=5 reason="emitted 6119 ev/s > budget 5000"
+time=2026-12-21T06:23:32.821Z level=INFO msg="incident persisted" id=8afad838-cfab-4a9f-90e2-93d1c7466b0d state=persisted dir=/tmp/tmphic6vm7s/incident-8afad838-cfab-4a9f-90e2-93d1c7466b0d bytes=8386671 seconds=18.790957655 err=<nil>
+time=2026-12-21T06:23:32.822Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T06:23:33.883Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T06:24:08.788Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T06:24:08.790Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmp5q172bnh policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T06:24:10.808Z level=INFO msg=governor level=1 reason="emitted 579597 ev/s > budget 5000"
+time=2026-12-21T06:24:11.801Z level=INFO msg=governor level=2 reason="emitted 218476 ev/s > budget 5000"
+time=2026-12-21T06:24:12.851Z level=INFO msg=governor level=3 reason="emitted 59455 ev/s > budget 5000"
+time=2026-12-21T06:24:13.794Z level=INFO msg=governor level=4 reason="emitted 20842 ev/s > budget 5000"
+time=2026-12-21T06:24:14.810Z level=INFO msg=governor level=5 reason="emitted 5305 ev/s > budget 5000"
+time=2026-12-21T06:24:25.941Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T06:24:25.942Z level=INFO msg=governor level=0 reason="incident capture started" from=5
+time=2026-12-21T06:24:25.943Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T06:24:25.944Z level=INFO msg="incident started" id=111a709c-5d50-4f39-b8a9-b3cec6444f24 trigger=manual pre_events=320658 pre_seconds=15.146808405 category=manual
+time=2026-12-21T06:24:25.945Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T06:24:31.879Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T06:24:33.795Z level=INFO msg=governor level=1 reason="emitted 613020 ev/s > budget 5000"
+time=2026-12-21T06:24:34.796Z level=INFO msg=governor level=2 reason="emitted 296903 ev/s > budget 5000"
+time=2026-12-21T06:24:35.795Z level=INFO msg=governor level=3 reason="emitted 73381 ev/s > budget 5000"
+time=2026-12-21T06:24:36.795Z level=INFO msg=governor level=4 reason="emitted 15166 ev/s > budget 5000"
+time=2026-12-21T06:24:37.794Z level=INFO msg=governor level=5 reason="emitted 6888 ev/s > budget 5000"
+time=2026-12-21T06:24:51.634Z level=INFO msg="incident persisted" id=111a709c-5d50-4f39-b8a9-b3cec6444f24 state=persisted dir=/tmp/tmp5q172bnh/incident-111a709c-5d50-4f39-b8a9-b3cec6444f24 bytes=8219875 seconds=19.664084256 err=<nil>
+time=2026-12-21T06:24:51.639Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T06:24:52.794Z level=INFO msg=state from=COOLDOWN to=NORMAL
+time=2026-12-21T06:25:24.371Z level=WARN msg="cgroup iterator unavailable: collecting cgroupfs on periodic keyframes to preserve counter deltas"
+time=2026-12-21T06:25:24.442Z level=INFO msg="rewind agent running" listen=127.0.0.1:9090 bundles=/tmp/tmpybbuuo_n policy=capture-v1 trigger_policy=trig-6cf2c74a continuous=false
+time=2026-12-21T06:25:41.592Z level=INFO msg=state from=NORMAL to=TRIGGERED
+time=2026-12-21T06:25:45.454Z level=INFO msg=state from=TRIGGERED to=CAPTURING
+time=2026-12-21T06:25:45.546Z level=INFO msg="incident started" id=0a3db5a4-9b99-4ab1-9695-92fd3f325c23 trigger=manual pre_events=262144 pre_seconds=1.047692171 category=manual
+time=2026-12-21T06:25:45.674Z level=INFO msg=trigger type=manual observed=0 threshold=0 accepted=true reason=""
+time=2026-12-21T06:25:47.464Z level=INFO msg=state from=CAPTURING to=PERSISTING
+time=2026-12-21T06:26:13.875Z level=INFO msg="incident persisted" id=0a3db5a4-9b99-4ab1-9695-92fd3f325c23 state=persisted dir=/tmp/tmpybbuuo_n/incident-0a3db5a4-9b99-4ab1-9695-92fd3f325c23 bytes=6788451 seconds=26.300320671 err=<nil>
+time=2026-12-21T06:26:13.876Z level=INFO msg=state from=PERSISTING to=COOLDOWN
+time=2026-12-21T06:26:15.440Z level=INFO msg=state from=COOLDOWN to=NORMAL

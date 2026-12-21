@@ -110,7 +110,41 @@ func agent(args []string, log *slog.Logger) int {
 	sealCompress := fs.Bool("seal-compress", false, "same as --seal-mode=compress")
 	matQuiet := fs.Duration("materialize-quiet", 60*time.Second, "materialise pending seals after the recorder has been in Normal this long (0 = only when opened or via `rewind materialize`)")
 	matLow := fs.Bool("materialize-low-priority", true, "materialise in the background at nice 19 and the idle I/O class")
+	history := fs.String("history", "user", "where pre-incident history is kept: user (events streamed through the BPF ring buffer into the agent's rolling buffer) | kernel (per-CPU overwrite rings in the kernel, copied out only at a trigger; kernel >= 5.12). Runtime: PATCH /api/control {\"history\":{...}}")
+	historyRec := fs.String("history-record", "sampled", "kernel history: sampled (policy thresholds and sampling) | full (every measured event) | auto (full while the ring holds --history-auto-target)")
+	krMB := fs.Int("kernel-ring-mb", 32, "kernel history ring per bank (MiB; two banks are allocated, split across CPUs)")
+	krMaxMB := fs.Int("kernel-ring-max-mb", 512, "largest kernel ring (both banks, MiB) the console may configure; also capped at 1/4 of node memory. BPF map memory is charged to the agent's memory cgroup")
+	krAuto := fs.Duration("history-auto-target", 60*time.Second, "history auto mode: history to keep in full mode")
+	ktSched := fs.Int("kernel-trigger-sched-us", 0, "in-kernel trigger (needs --history kernel): run-queue wait threshold, µs; 0 = not a trigger source. With a threshold set the BPF program freezes the kernel ring itself at the incident onset, without waiting for the agent")
+	ktBlock := fs.Int("kernel-trigger-block-us", 0, "in-kernel trigger: block I/O latency threshold, µs; 0 = not a trigger source")
+	ktCount := fs.Int("kernel-trigger-count", 20, "in-kernel trigger: measurements at or over a threshold that fire it ...")
+	ktWin := fs.Duration("kernel-trigger-window", 100*time.Millisecond, "... within this window")
+	krLoad := fs.String("kernel-ring", "auto", "load the BPF object with the kernel history ring: auto (only with --history kernel) | on (also with --history user, so the console can switch to kernel at runtime) | off. The ring object was measured slower than the plain one in user mode on a switch-heavy load (docs/kernel-ring.md), so it is not loaded unless needed")
 	_ = fs.Parse(args)
+	initHist := capture.HistoryControls{Store: *history, Record: *historyRec, KernelMB: *krMB,
+		Trigger: capture.KernelTrigger{On: *ktSched > 0 || *ktBlock > 0, SchedUs: *ktSched, BlockUs: *ktBlock, Count: *ktCount, WindowMs: int(*ktWin / time.Millisecond)}}
+	if !initHist.Trigger.On {
+		initHist.Trigger = capture.KernelTrigger{SchedUs: 50_000, Count: *ktCount, WindowMs: int(*ktWin / time.Millisecond)}
+	}
+	if err := initHist.Validate(); err != nil {
+		log.Error("--history", "err", err)
+		return 2
+	}
+	var noKR bool
+	switch *krLoad {
+	case "auto":
+		noKR = *history != capture.HistoryKernel
+	case "on":
+	case "off":
+		noKR = true
+		if *history == capture.HistoryKernel {
+			log.Error("--history kernel needs --kernel-ring auto or on")
+			return 2
+		}
+	default:
+		log.Error("--kernel-ring must be auto, on or off", "got", *krLoad)
+		return 2
+	}
 	on := splitList(*features)
 	for _, f := range on {
 		known := false
@@ -165,7 +199,9 @@ func agent(args []string, log *slog.Logger) int {
 			MaxBytes: *kfMB << 20, Delta: *kfDelta, MemDelta: *kfMemDelta},
 		Seal: capture.SealConfig{Enabled: *seal && *dump == "", Mode: *sealMode, Compress: *sealCompress, HoldMax: *sealHold,
 			MaterializeQuiet: *matQuiet, LowPriority: *matLow},
-		Features: splitList(*features), TraceTriggerMs: *traceTrigMs, TraceSpans: *traceSpans, TraceWaitsEvents: *traceWaitsMode == "events", TraceWaitsDrain: *traceWaitsDrain}, log)
+		Features: splitList(*features), TraceTriggerMs: *traceTrigMs, TraceSpans: *traceSpans, TraceWaitsEvents: *traceWaitsMode == "events", TraceWaitsDrain: *traceWaitsDrain,
+		KRing: capture.KRingConfig{Initial: initHist,
+			MaxBytes: uint64(*krMaxMB) << 20, AutoTarget: *krAuto}, NoKRing: noKR}, log)
 	if err != nil {
 		log.Error("start recorder", "err", err)
 		return 1

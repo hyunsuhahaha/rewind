@@ -37,9 +37,28 @@ type rewindRwConfig struct {
 	TracedMinNs     uint32
 	TracedRing      uint32
 	SchedRqclock    uint32
+	KrOn            uint32
+	KrFull          uint32
+	KrNcpu          uint32
+	KrSlots         uint32
+	KtOn            uint32
+	KtCount         uint32
+	KtSchedNs       uint64
+	KtBlockNs       uint64
+	KtWindowNs      uint64
 }
 
 type rewindRwHist struct{ Slots [32]uint64 }
+
+type rewindRwWring struct {
+	Tgid uint32
+	Head uint32
+	W    [1024]struct {
+		EndNs uint64
+		LenNs uint32
+		Kind  uint32
+	}
+}
 
 type rewindSchedStart struct {
 	Ts   uint64
@@ -160,10 +179,10 @@ func (m *rewindMaps) Close() error {
 		m.SchedStart,
 		m.SchedTls,
 		m.SleepStart,
+		m.Stats,
 		m.Traced,
 		m.WringZero,
 		m.Wrings,
-		m.Stats,
 	)
 }
 

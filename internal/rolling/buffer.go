@@ -69,6 +69,9 @@ type Snapshot struct {
 	FirstTs    uint64
 	LastTs     uint64
 	recordSize int
+	// external: built from copied records (kernel history ring), not from
+	// this package's chunk pool; Release does not return its chunks
+	external bool
 }
 
 func (s *Snapshot) Bytes() int {
@@ -368,6 +371,10 @@ func (b *Buffer) NewestTs() uint64 {
 // Release returns a snapshot's chunks to the pool.
 func (b *Buffer) Release(s *Snapshot) {
 	if s == nil {
+		return
+	}
+	if s.external {
+		s.Chunks = nil
 		return
 	}
 	b.mu.Lock()

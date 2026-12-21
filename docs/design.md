@@ -51,7 +51,8 @@
 ### 2.1 커널 전달 경로와 이력 저장소의 분리
 - **결정**: BPF ringbuf는 **전달 통로**로만 쓰고, 장애 이전 이력은 사용자 공간 Rolling Buffer가 보관한다.
 - **이유**: ringbuf가 가득 차면 `bpf_ringbuf_reserve`가 실패한다. 이걸 이력 저장소로 쓰면 "오래된 것을 덮어쓰기"가 불가능하고, 유실이 최신 이벤트에서 생긴다.
-- **대안**: `BPF_MAP_TYPE_PERF_EVENT_ARRAY`(per-CPU 버퍼, CPU 간 순서 보장 없음, 메모리가 CPU 수에 비례) → ringbuf가 메모리 효율과 순서 면에서 우위라 채택하지 않음. BPF map 안에 원형 버퍼 직접 구현 → verifier 제약과 동시성 문제로 기각.
+- **대안**: `BPF_MAP_TYPE_PERF_EVENT_ARRAY`(per-CPU 버퍼, CPU 간 순서 보장 없음, 메모리가 CPU 수에 비례) → ringbuf가 메모리 효율과 순서 면에서 우위라 채택하지 않음. BPF map 안에 원형 버퍼 직접 구현 → 처음엔 verifier 제약과 동시성 문제로 기각.
+- **추가(선택 기능)**: 커널 5.12+의 fetch-and-add로 CPU별 슬롯 예약 + 완료 카운터, 뱅크 2개 전환으로 동시성 문제를 풀어 `history.store=kernel`로 제공([kernel-ring.md](kernel-ring.md)). 기본은 여전히 이 절의 구조. 측정상 sampled 기록에서 이득은 에이전트 CPU(약 0.08 core)뿐이고, full 기록은 hook 비용이 약 1.8배라 고부하 노드에서는 1초 안팎만 담음.
 
 ### 2.2 커널 내 집계 + 선별 전송 (Normal Mode)
 - 모든 측정은 per-CPU log2(µs) 히스토그램과 카운터에 **항상** 반영된다. 이벤트 전송은 임계값 이상 + 1-in-N 샘플만.
