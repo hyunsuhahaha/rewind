@@ -290,6 +290,7 @@ type Recorder struct {
 	// history store (kring.go); guarded by mu, written by the Run goroutine
 	hist        HistoryControls
 	histApplied bool
+	ktOn        atomic.Bool // in-kernel trigger armed in the kernel store (Run polls for its freezes)
 	krAutoFull  bool
 	krAutoAt    uint64
 }
@@ -534,6 +535,10 @@ func (r *Recorder) Run(ctx context.Context) error {
 
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
+	// the in-kernel trigger has frozen the ring already; this only decides
+	// how soon the capture of the post window starts
+	ktTick := time.NewTicker(ktPoll)
+	defer ktTick.Stop()
 	n := 0
 	for {
 		select {
@@ -558,6 +563,8 @@ func (r *Recorder) Run(ctx context.Context) error {
 		case <-tick.C:
 			n++
 			r.onTick(n)
+		case <-ktTick.C:
+			r.ktPollOnce()
 		case req := <-r.ctlCh:
 			r.handleControl(req)
 		case req := <-r.manualCh:
@@ -666,6 +673,9 @@ func (r *Recorder) onTick(n int) {
 	case Cooldown:
 		if now >= r.cooldownUntil {
 			r.setState(Normal)
+			if r.k != nil {
+				r.k.KRingRelease(false) // re-arm the in-kernel trigger
+			}
 			r.rearmDeferred()
 		}
 	case Normal:

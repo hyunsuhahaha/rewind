@@ -232,13 +232,17 @@ func (k *Kernel) writeConfig() error {
 	if k.SchedClock == "rq" {
 		c.SchedRqclock = 1
 	}
-	c.KrOn, c.KrFull, c.KrBank, c.KrNcpu, c.KrSlots = 0, 0, 0, 0, 0
+	c.KrOn, c.KrFull, c.KrNcpu, c.KrSlots = 0, 0, 0, 0
+	c.KtOn, c.KtCount, c.KtSchedNs, c.KtBlockNs, c.KtWindowNs = 0, 0, 0, 0, 0
 	if kr := k.kr; kr != nil && kr.inner != nil {
-		c.KrBank, c.KrNcpu, c.KrSlots = kr.bank, uint32(kr.ncpu), kr.slots
+		c.KrNcpu, c.KrSlots = uint32(kr.ncpu), kr.slots
 		if kr.on {
 			c.KrOn = 1
 			if kr.full {
 				c.KrFull = 1
+			}
+			if t := kr.kt; t.On {
+				c.KtOn, c.KtCount, c.KtSchedNs, c.KtBlockNs, c.KtWindowNs = 1, t.Count, t.SchedNs, t.BlockNs, uint64(t.Window)
 			}
 		}
 	}
@@ -627,6 +631,7 @@ func (k *Kernel) MapMemory() map[string]uint64 {
 	if kr := k.kr; kr != nil {
 		k.cfgMu.Lock()
 		out["kr_heads"] = fdinfoMemlock(kr.objs.KrHeads.FD())
+		out["kr_ctl"] = fdinfoMemlock(kr.objs.KrCtl.FD())
 		if kr.inner != nil {
 			out["kr_ring"] = fdinfoMemlock(kr.inner.FD())
 		}
@@ -660,8 +665,13 @@ func (k *Kernel) Close() {
 		if kr.inner != nil {
 			k.krFreeInner()
 		}
+		if kr.ctlMem != nil {
+			unix.Munmap(kr.ctlMem)
+			kr.ctlMem, kr.ctl = nil, nil
+		}
 		kr.objs.KrRings.Close()
 		kr.objs.KrHeads.Close()
+		kr.objs.KrCtl.Close()
 		k.cfgMu.Unlock()
 	}
 	for _, c := range k.closers {

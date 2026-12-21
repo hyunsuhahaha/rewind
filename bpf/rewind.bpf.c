@@ -65,6 +65,15 @@ struct {
 	__array(values, struct kr_inner);
 } kr_rings SEC(".maps");
 
+/* bank switch and in-kernel trigger state (struct rw_kr_ctl) */
+struct {
+	__uint(type, BPF_MAP_TYPE_ARRAY);
+	__uint(map_flags, BPF_F_MMAPABLE);
+	__uint(max_entries, 1);
+	__type(key, __u32);
+	__type(value, struct rw_kr_ctl);
+} kr_ctl SEC(".maps");
+
 /* index bank * ncpu + cpu; resized by the loader to 2 * possible CPUs */
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
@@ -333,7 +342,10 @@ static __always_inline struct rw_event *kr_begin(struct rw_config *c, struct ev_
 	void *ring = bpf_map_lookup_elem(&kr_rings, &zero);
 	if (!ring)
 		return 0;
-	__u32 hi = (c->kr_bank & 1) * c->kr_ncpu + cpu;
+	struct rw_kr_ctl *k = bpf_map_lookup_elem(&kr_ctl, &zero);
+	if (!k)
+		return 0;
+	__u32 hi = (k->bank & 1) * c->kr_ncpu + cpu;
 	struct rw_kr_head *h = bpf_map_lookup_elem(&kr_heads, &hi);
 	if (!h)
 		return 0;
@@ -346,6 +358,46 @@ static __always_inline struct rw_event *kr_begin(struct rw_config *c, struct ev_
 	}
 	t->h = h;
 	return e;
+}
+
+/* In-kernel trigger. Counts measurements at or over the source's threshold
+ * in a window of kt_window_ns (approximately: CPUs race on the window
+ * restart, which can only drop hits, never invent them); the kt_count-th
+ * takes the latch. Returns the control block when this measurement took it:
+ * the caller records who it was and calls kt_fire, which switches writers
+ * to the other bank, so the frozen bank ends at the incident onset instead
+ * of when the agent gets to run. Once fired, nothing changes until the
+ * agent releases the latch. */
+static __always_inline struct rw_kr_ctl *kt_hit(struct rw_config *c, int src, __u64 val)
+{
+	if (!c->kt_on || !c->kr_on || !c->kr_slots)
+		return 0;
+	__u64 th = src == RW_SRC_SCHED ? c->kt_sched_ns : c->kt_block_ns;
+	if (!th || val < th)
+		return 0;
+	__u32 zero = 0;
+	struct rw_kr_ctl *k = bpf_map_lookup_elem(&kr_ctl, &zero);
+	if (!k || k->latch != RW_KL_FREE)
+		return 0;
+	__u64 now = bpf_ktime_get_ns();
+	if (now - k->win_start > c->kt_window_ns) {
+		k->win_start = now;
+		k->hits = 0;
+	}
+	if (__sync_fetch_and_add(&k->hits, 1) + 1 < c->kt_count)
+		return 0;
+	if (__sync_val_compare_and_swap(&k->latch, RW_KL_FREE, RW_KL_KERNEL) != RW_KL_FREE)
+		return 0;
+	k->value_ns = val;
+	k->src = src;
+	k->cpu = bpf_get_smp_processor_id();
+	return k;
+}
+
+static __always_inline void kt_fire(struct rw_kr_ctl *k)
+{
+	__sync_fetch_and_xor(&k->bank, 1);
+	k->fired_ns = bpf_ktime_get_ns(); /* last: the agent waits for it */
 }
 #endif
 
@@ -561,6 +613,15 @@ static __always_inline void sched_measured(struct rw_config *c, struct task_stru
 	}
 	hist_add(0, delta);
 	stat_add(RW_ST_SCHED_DELAY_SUM, delta);
+#ifdef RW_KRING
+	struct rw_kr_ctl *kt = kt_hit(c, RW_SRC_SCHED, delta);
+	if (kt) {
+		kt->tgid = BPF_CORE_READ(next, tgid);
+		kt->tid = tid;
+		bpf_probe_read_kernel_str(kt->comm, sizeof(kt->comm), next->comm);
+		kt_fire(kt);
+	}
+#endif
 
 	__u32 tgid = 0;
 	__u64 cgid = 0;
@@ -804,6 +865,15 @@ int BPF_PROG(rw_block_rq_complete, struct request *rq, blk_status_t error, unsig
 	stat_inc(RW_SRC_BLOCK * RW_ST_PER_SRC + RW_ST_SEEN);
 	hist_add(1, delta);
 	stat_add(RW_ST_BLOCK_LAT_SUM, delta);
+#ifdef RW_KRING
+	struct rw_kr_ctl *kt = kt_hit(c, RW_SRC_BLOCK, delta);
+	if (kt) {
+		kt->tgid = info.pid;
+		kt->tid = info.tid;
+		__builtin_memcpy(kt->comm, info.comm, sizeof(kt->comm));
+		kt_fire(kt);
+	}
+#endif
 
 	/* the issuer, not the I/O's owner: writeback is issued by kworkers */
 	if (!info.in_focus) {

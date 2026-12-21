@@ -1,0 +1,11 @@
+# experiments/u_calibrate.sh output, 2026-12-21, same VM (6.18.33.2-microsoft-standard-WSL2, 8 vCPU)
+# fires_under_switch_30s: incidents after 30 s of stress-ng --switch 8 alone (false fires)
+# total: incidents after 8 s more of stress-ng --cpu 32 on top (fire times were not read: bundles still persisting)
+th=20000us count=5  fires_under_switch_30s=1  total=1
+th=20000us count=20  fires_under_switch_30s=0  total=1
+th=50000us count=5  fires_under_switch_30s=0  total=1
+th=50000us count=20  fires_under_switch_30s=0  total=0
+th=100000us count=5  fires_under_switch_30s=0  total=0
+th=100000us count=20  fires_under_switch_30s=0  total=0
+# earlier single run (calibration script with TH=10000 CNT=20): fired during the switch-only phase (false fire),
+# and again during the overload; bundle verify ok

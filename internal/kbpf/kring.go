@@ -1,11 +1,14 @@
 package kbpf
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"math/bits"
+	"sync/atomic"
 	"time"
+	"unsafe"
 
 	"github.com/cilium/ebpf"
 	"golang.org/x/sys/unix"
@@ -30,6 +33,51 @@ const (
 type krObjects struct {
 	KrRings *ebpf.Map `ebpf:"kr_rings"`
 	KrHeads *ebpf.Map `ebpf:"kr_heads"`
+	KrCtl   *ebpf.Map `ebpf:"kr_ctl"`
+}
+
+// krCtl mirrors struct rw_kr_ctl, read and written through the mapping.
+type krCtl struct {
+	Bank     uint64
+	Latch    uint64
+	FiredNs  uint64
+	ValueNs  uint64
+	WinStart uint64
+	Hits     uint64
+	Src      uint32
+	CPU      uint32
+	Tgid     uint32
+	Tid      uint32
+	Comm     [16]byte
+}
+
+// latch values (enum rw_kr_latch)
+const (
+	klFree   = 0
+	klKernel = 1
+	klAgent  = 2
+)
+
+// KTriggerConfig is the in-kernel trigger: Count measurements at or over a
+// threshold within Window freeze the ring from inside the BPF program.
+// A zero threshold leaves that source out; On=false disarms it.
+type KTriggerConfig struct {
+	On      bool
+	SchedNs uint64
+	BlockNs uint64
+	Window  time.Duration
+	Count   uint32
+}
+
+// KTriggerInfo describes a freeze made by the in-kernel trigger.
+type KTriggerInfo struct {
+	FiredNs uint64 `json:"fired_mono_ns"` // the bank switch, CLOCK_MONOTONIC
+	Source  string `json:"source"`        // sched | block
+	ValueNs uint64 `json:"value_ns"`      // the measurement that fired it
+	CPU     uint32 `json:"cpu"`
+	Tgid    uint32 `json:"pid"`
+	Tid     uint32 `json:"tid"`
+	Comm    string `json:"comm"`
 }
 
 // krHead mirrors struct rw_kr_head (padded to a cache line).
@@ -46,12 +94,39 @@ type kring struct {
 	inner *ebpf.Map
 	mem   []byte // mmap of inner (read-only)
 	slots uint32 // per CPU per bank
-	bank  uint32 // bank being written
 	on    bool
 	full  bool
+	// ctl: mapping of kr_ctl (bank, latch, in-kernel trigger state). held:
+	// the agent holds the latch (it froze a bank, or took over a freeze the
+	// kernel made) until KRingRelease.
+	ctlMem []byte
+	ctl    *krCtl
+	held   bool
+	kt     KTriggerConfig
 	// consumed[bank][cpu]: head value up to which a bank's sub-ring was
 	// already handed out (or reset); older records are stale
 	consumed [2][]uint64
+}
+
+func (kr *kring) bank() uint32 {
+	if kr.ctl == nil {
+		return 0
+	}
+	return uint32(atomic.LoadUint64(&kr.ctl.Bank) & 1)
+}
+
+// ctlInit maps kr_ctl read-write. Caller holds cfgMu.
+func (kr *kring) ctlInit() error {
+	if kr.ctl != nil {
+		return nil
+	}
+	size := unix.Getpagesize()
+	mem, err := unix.Mmap(kr.objs.KrCtl.FD(), 0, size, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
+	if err != nil {
+		return fmt.Errorf("mmap kr_ctl: %w", err)
+	}
+	kr.ctlMem, kr.ctl = mem, (*krCtl)(unsafe.Pointer(&mem[0]))
+	return nil
 }
 
 // KRingAvailable reports whether the loaded object has the kernel ring.
@@ -105,6 +180,9 @@ func (k *Kernel) KRingConfigure(bytesPerBank uint64) (uint32, error) {
 		time.Sleep(10 * time.Millisecond) // writers that saw kr_on finish
 		k.krFreeInner()
 	}
+	if err := kr.ctlInit(); err != nil {
+		return 0, err
+	}
 	entries := uint64(2) * uint64(kr.ncpu) * uint64(slots)
 	if entries > 1<<32-1 {
 		return 0, fmt.Errorf("kernel ring too large: %d records", entries)
@@ -138,7 +216,10 @@ func (k *Kernel) KRingConfigure(bytesPerBank uint64) (uint32, error) {
 		inner.Close()
 		return 0, fmt.Errorf("install kernel ring: %w", err)
 	}
-	kr.inner, kr.mem, kr.slots, kr.bank = inner, mem, slots, 0
+	kr.inner, kr.mem, kr.slots = inner, mem, slots
+	// new ring, nothing frozen: bank 0, trigger armed
+	*kr.ctl = krCtl{}
+	kr.held = false
 	for b := range kr.consumed {
 		kr.consumed[b] = make([]uint64, kr.ncpu)
 	}
@@ -214,6 +295,98 @@ func (k *Kernel) krHead(bank uint32, cpu int) (krHead, error) {
 	return h, err
 }
 
+// ktInfo waits (at most wait) for the in-kernel trigger to finish its
+// switch and reads what fired it. Caller holds cfgMu.
+func (kr *kring) ktInfo(wait time.Duration) (KTriggerInfo, error) {
+	t0 := time.Now()
+	for {
+		if f := atomic.LoadUint64(&kr.ctl.FiredNs); f != 0 {
+			c := kr.ctl
+			comm := c.Comm[:]
+			if i := bytes.IndexByte(comm, 0); i >= 0 {
+				comm = comm[:i]
+			}
+			src := "sched"
+			if c.Src == 1 {
+				src = "block"
+			}
+			return KTriggerInfo{FiredNs: f, Source: src, ValueNs: c.ValueNs, CPU: c.CPU, Tgid: c.Tgid, Tid: c.Tid, Comm: string(comm)}, nil
+		}
+		if time.Since(t0) >= wait {
+			return KTriggerInfo{}, errors.New("in-kernel trigger took the latch but did not finish the bank switch")
+		}
+		time.Sleep(100 * time.Microsecond)
+	}
+}
+
+// KTriggerPending reports a freeze made by the in-kernel trigger that the
+// agent has not taken over yet (KRingSwap takes it over).
+func (k *Kernel) KTriggerPending() (KTriggerInfo, bool) {
+	if k.kr == nil {
+		return KTriggerInfo{}, false
+	}
+	k.cfgMu.Lock()
+	defer k.cfgMu.Unlock()
+	kr := k.kr
+	if kr.ctl == nil || kr.held || atomic.LoadUint64(&kr.ctl.Latch) != klKernel || atomic.LoadUint64(&kr.ctl.FiredNs) == 0 {
+		return KTriggerInfo{}, false
+	}
+	info, err := kr.ktInfo(0)
+	return info, err == nil
+}
+
+// KRingRelease ends the agent's freeze: the next KRingSwap (or the
+// in-kernel trigger) may freeze again. A kernel freeze the agent has not
+// taken over is kept for it (KTriggerPending) unless drop is set; dropped,
+// its bank's records are marked handed out.
+func (k *Kernel) KRingRelease(drop bool) {
+	if k.kr == nil {
+		return
+	}
+	k.cfgMu.Lock()
+	defer k.cfgMu.Unlock()
+	kr := k.kr
+	if kr.ctl == nil {
+		return
+	}
+	l := atomic.LoadUint64(&kr.ctl.Latch)
+	if l == klFree || (!kr.held && l == klKernel && !drop) {
+		kr.held = false
+		return
+	}
+	if !kr.held && l == klKernel && kr.inner != nil {
+		frozen := kr.bank() ^ 1
+		for i := range kr.consumed[frozen] {
+			if h, err := k.krHead(frozen, i); err == nil {
+				kr.consumed[frozen][i] = h.Head
+			}
+		}
+	}
+	atomic.StoreUint64(&kr.ctl.Hits, 0)
+	atomic.StoreUint64(&kr.ctl.WinStart, 0)
+	atomic.StoreUint64(&kr.ctl.FiredNs, 0)
+	atomic.StoreUint64(&kr.ctl.Latch, klFree)
+	kr.held = false
+}
+
+// KRingSetTrigger installs the in-kernel trigger (effective only while
+// recording into the kernel ring).
+func (k *Kernel) KRingSetTrigger(t KTriggerConfig) error {
+	if k.kr == nil {
+		if t.On {
+			return errors.New("kernel ring not available: " + k.krNote)
+		}
+		return nil
+	}
+	if t.On && (t.Count == 0 || t.Window <= 0 || (t.SchedNs == 0 && t.BlockNs == 0)) {
+		return errors.New("in-kernel trigger needs a count, a window and at least one threshold")
+	}
+	k.cfgMu.Lock()
+	defer k.cfgMu.Unlock()
+	k.kr.kt = t
+	return k.writeConfig()
+}
+
 // KRingSwapStats describes one bank handed out by KRingSwap.
 type KRingSwapStats struct {
 	Bank    uint32 `json:"bank"`
@@ -228,12 +401,15 @@ type KRingSwapStats struct {
 	LateDropped uint64 `json:"late_dropped"`
 	// Incomplete: reservations still not completed when the wait timed out;
 	// those slots are skipped.
-	Incomplete uint64        `json:"incomplete"`
-	WaitNs     int64         `json:"wait_ns"`
-	ReadNs     int64         `json:"read_ns"`
-	OldestTs   []uint64      `json:"oldest_ts_per_cpu"`
-	Slots      uint32        `json:"slots_per_cpu"`
-	Wait       time.Duration `json:"-"`
+	Incomplete uint64 `json:"incomplete"`
+	// KernelTrigger: the bank was frozen by the in-kernel trigger, not by
+	// this call (pre window only)
+	KernelTrigger *KTriggerInfo `json:"kernel_trigger,omitempty"`
+	WaitNs        int64         `json:"wait_ns"`
+	ReadNs        int64         `json:"read_ns"`
+	OldestTs      []uint64      `json:"oldest_ts_per_cpu"`
+	Slots         uint32        `json:"slots_per_cpu"`
+	Wait          time.Duration `json:"-"`
 }
 
 // KRingSwap points writers at the other bank, waits (at most wait) for
@@ -250,13 +426,31 @@ func (k *Kernel) KRingSwap(wait time.Duration, fn func(rec []byte)) (KRingSwapSt
 	if kr.inner == nil {
 		return KRingSwapStats{}, errors.New("kernel ring has no buffer")
 	}
-	old := kr.bank
-	kr.bank ^= 1
-	if err := k.writeConfig(); err != nil {
-		kr.bank = old
-		return KRingSwapStats{}, err
+	var st KRingSwapStats
+	var old uint32
+	flip := func() uint32 {
+		b := atomic.LoadUint64(&kr.ctl.Bank) & 1
+		atomic.StoreUint64(&kr.ctl.Bank, b^1)
+		return uint32(b)
 	}
-	st := KRingSwapStats{Bank: old, Slots: kr.slots, OldestTs: make([]uint64, kr.ncpu)}
+	switch {
+	case kr.held: // post window: the agent already holds the latch
+		old = flip()
+	case atomic.CompareAndSwapUint64(&kr.ctl.Latch, klFree, klAgent):
+		old = flip()
+	case atomic.LoadUint64(&kr.ctl.Latch) == klKernel:
+		// the in-kernel trigger switched banks already: hand out the frozen one
+		info, err := kr.ktInfo(10 * time.Millisecond)
+		if err != nil {
+			return st, err
+		}
+		st.KernelTrigger = &info
+		old = kr.bank() ^ 1
+	default: // agent latch left by an earlier run of this process: take it over
+		old = flip()
+	}
+	kr.held = true
+	st.Bank, st.Slots, st.OldestTs = old, kr.slots, make([]uint64, kr.ncpu)
 	t0 := time.Now()
 	heads := make([]krHead, kr.ncpu)
 	for {
@@ -355,6 +549,11 @@ type KRingStatus struct {
 	WrappedCPUs int `json:"wrapped_cpus"`
 	// MaxFill: the fullest sub-ring's records / slots (1 = wrapping)
 	MaxFill float64 `json:"max_fill"`
+	// in-kernel trigger: configured on; latch free (armed) | kernel (fired)
+	// | agent (a freeze in progress); hits counted in the current window
+	Trigger     bool   `json:"trigger_on"`
+	Latch       string `json:"latch"`
+	TriggerHits uint64 `json:"trigger_hits"`
 }
 
 // KRingStatus reads the heads and the oldest record of every sub-ring of
@@ -367,21 +566,27 @@ func (k *Kernel) KRingStatus(now uint64) KRingStatus {
 	k.cfgMu.Lock()
 	defer k.cfgMu.Unlock()
 	kr := k.kr
-	st.On, st.Full, st.Bank, st.NCPU, st.Slots = kr.on, kr.full, kr.bank, kr.ncpu, kr.slots
+	st.On, st.Full, st.Bank, st.NCPU, st.Slots = kr.on, kr.full, kr.bank(), kr.ncpu, kr.slots
+	st.Trigger = kr.kt.On
+	if kr.ctl != nil {
+		st.Latch = [...]string{"free", "kernel", "agent"}[min(atomic.LoadUint64(&kr.ctl.Latch), 2)]
+		st.TriggerHits = atomic.LoadUint64(&kr.ctl.Hits)
+	}
 	if kr.inner == nil {
 		return st
 	}
+	bank := st.Bank
 	st.KernelBytes = KRingBytes(kr.slots, kr.ncpu)
 	st.BankBytes = st.KernelBytes / 2
 	slots := uint64(kr.slots)
 	st.Capacity = slots * uint64(kr.ncpu)
 	minR, maxR := -1.0, 0.0
 	for i := 0; i < kr.ncpu; i++ {
-		h, err := k.krHead(kr.bank, i)
+		h, err := k.krHead(bank, i)
 		if err != nil {
 			continue
 		}
-		from := kr.consumed[kr.bank][i]
+		from := kr.consumed[bank][i]
 		if h.Head <= from {
 			continue
 		}
@@ -393,7 +598,7 @@ func (k *Kernel) KRingStatus(now uint64) KRingStatus {
 			st.WrappedCPUs++
 		}
 		st.Records += h.Head - from
-		off := (uint64(kr.bank)*uint64(kr.ncpu)*slots + uint64(i)*slots + from%slots) * RecordSize
+		off := (uint64(bank)*uint64(kr.ncpu)*slots + uint64(i)*slots + from%slots) * RecordSize
 		ts := binary.LittleEndian.Uint64(kr.mem[off : off+8])
 		if ts == 0 || ts > now {
 			continue

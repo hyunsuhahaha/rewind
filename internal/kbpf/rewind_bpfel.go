@@ -39,10 +39,13 @@ type rewindRwConfig struct {
 	SchedRqclock    uint32
 	KrOn            uint32
 	KrFull          uint32
-	KrBank          uint32
 	KrNcpu          uint32
 	KrSlots         uint32
-	KrPad           uint32
+	KtOn            uint32
+	KtCount         uint32
+	KtSchedNs       uint64
+	KtBlockNs       uint64
+	KtWindowNs      uint64
 }
 
 type rewindRwHist struct{ Slots [32]uint64 }

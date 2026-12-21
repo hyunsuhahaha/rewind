@@ -1,0 +1,37 @@
+6.18.33.2-microsoft-standard-WSL2
+Debian GNU/Linux 12 (bookworm)
+go version go1.22.12 linux/amd64
+== vet
+vet-ok
+== test
+?   	rewind/cmd/rewind	[no test files]
+?   	rewind/cmd/rwbench	[no test files]
+?   	rewind/cmd/sealbench	[no test files]
+?   	rewind/cmd/siprobe	[no test files]
+?   	rewind/cmd/snapbench	[no test files]
+?   	rewind/cmd/tracedemo	[no test files]
+ok  	rewind/internal/analysis	0.025s
+?   	rewind/internal/event	[no test files]
+ok  	rewind/internal/api	0.200s
+?   	rewind/internal/siprobe	[no test files]
+?   	rewind/internal/sysinfo	[no test files]
+ok  	rewind/internal/bundle	1.400s
+ok  	rewind/internal/capture	0.107s
+ok  	rewind/internal/console	0.031s
+ok  	rewind/internal/kbpf	0.015s
+ok  	rewind/internal/rolling	0.009s
+ok  	rewind/internal/sampler	0.011s
+ok  	rewind/internal/snapshot	0.048s
+ok  	rewind/internal/tracejoin	0.009s
+ok  	rewind/internal/trigger	0.028s
+== race
+ok  	rewind/internal/capture	1.133s
+ok  	rewind/internal/rolling	1.041s
+ok  	rewind/internal/kbpf	1.043s
+== bpf
+--- PASS: TestKernelRingSampledAndFull (1.64s)
+--- PASS: TestKernelTriggerFreezes (1.10s)
+--- PASS: TestKernelTriggerAgentHoldsLatch (0.87s)
+--- PASS: TestLRUMapsResizedAtLoad (0.00s)
+PASS
+ok  	rewind/internal/kbpf	3.614s

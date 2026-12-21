@@ -104,7 +104,7 @@ REWIND의 접근:
 
 이 설계의 배경 조사(LTTng·Perfetto·JFR·kdump처럼 "기록은 지금, 해석은 나중에" 하는 도구들, 관측 시스템 때문에 장애가 커진 Cloudflare·OpenAI 사례)는 [선행연구 스터디](docs/research/poc-prior-art.md)에 있습니다.
 
-## 이력 저장소 선택: 커널 링 (선택 기능, 실험 S)
+## 이력 저장소 선택: 커널 링 (선택 기능, 실험 S·T·U)
 
 - 기본(`user`): 정책을 통과한 이벤트를 ring buffer로 상시 전송, 에이전트 rolling buffer에 보관
 - `kernel`: CPU별 덮어쓰기 링(뱅크 2개)에 보관, 트리거 때 뱅크 전환 후 복사. 상시 전송 없음
@@ -113,6 +113,7 @@ REWIND의 접근:
   - 시작: `--history kernel` 또는 `--kernel-ring=on`(콘솔에서 전환하려면). 커널 5.12+
 - 측정(8 vCPU WSL2 VM, `stress-ng --switch`): 에이전트 CPU 0.08 → 0.006 core, hook(BPF) 비용은 같은 수준. full은 BPF CPU 약 1.8배, 초당 약 100만 이벤트에서 뱅크당 128 MiB로 약 1초 보관 → 원본 장기 보관이 아니라 저부하 노드·짧은 직전 구간용
 - freeze: 전환 대기 약 25 µs, 늦은 writer 손실·미완료 0, 번들 verify 전부 통과
+- 커널 내부 트리거(선택, kernel 저장소): run-queue/block 지연이 창 안에 N회 임계값을 넘으면 BPF 프로그램이 직접 링을 고정 → 에이전트가 멈춰 있어도 장애 시작부 보존. CPU 과부하 + 에이전트 30 s 정지에서 0.1–0.4 s 안에 발동, kernel-full은 장애 시작 1 s 원본 약 12만 건(수동 트리거는 0건, 실험 U). `--kernel-trigger-sched-us` 등, 임계값은 노드별 보정
 - 기본값은 기존 오브젝트: 링 오브젝트가 user 모드에서 느리게 측정됨(원인 미규명). 세부·한계는 [kernel-ring.md](docs/kernel-ring.md)
 
 ## 느린 요청 하나에 커널 원인 붙이기 (트레이스 결합, PoC)
@@ -270,7 +271,7 @@ curl -XPOST 127.0.0.1:9090/api/trigger -H 'Content-Type: application/json' -d '{
 | [state-snapshot.md](docs/state-snapshot.md) | 상태 키프레임·컴포넌트 설계, 결정마다 원본 벤치마크와 기각한 대안 |
 | [raw-seal.md](docs/raw-seal.md) | 장애 시점엔 원시 봉인, 번들 생성·분석은 나중에: 형식, 동등성, 비용 측정 |
 | [dynamic-seal.md](docs/dynamic-seal.md) | 측정된 압력으로 봉인 방식 선택: 디스크 포화 중엔 메모리 보관(디스크 쓰기 0), 메모리 압박엔 즉시 봉인 |
-| [kernel-ring.md](docs/kernel-ring.md) | 장애 이전 이력을 커널 덮어쓰기 링에 두고 트리거 때만 복사(선택 기능): sampled/full/auto 기록, 런타임 크기 변경, 실험 S·T(장애 주입 비교) |
+| [kernel-ring.md](docs/kernel-ring.md) | 장애 이전 이력을 커널 덮어쓰기 링에 두고 트리거 때만 복사(선택 기능): sampled/full/auto 기록, 런타임 크기 변경, 실험 S·T(장애 주입 비교)·U(커널 내부 트리거) |
 | [trace-join.md](docs/trace-join.md) | OTel 스팬 × 커널 대기 결합 PoC, 기능 플래그, 실험 Q |
 | [research/poc-prior-art.md](docs/research/poc-prior-art.md) | PoC 선행연구 스터디: 가치 기반 보존·예측 압축, 자원 직교 관측, 트레이스×커널 증거 결합 (원 노트: `docs/research/notes/`) |
 | [console.md](docs/console.md) | 런타임 컨트롤, 플릿 콘솔, 보안 검토 |

@@ -39,13 +39,30 @@ type rewindkrRwConfig struct {
 	SchedRqclock    uint32
 	KrOn            uint32
 	KrFull          uint32
-	KrBank          uint32
 	KrNcpu          uint32
 	KrSlots         uint32
-	KrPad           uint32
+	KtOn            uint32
+	KtCount         uint32
+	KtSchedNs       uint64
+	KtBlockNs       uint64
+	KtWindowNs      uint64
 }
 
 type rewindkrRwHist struct{ Slots [32]uint64 }
+
+type rewindkrRwKrCtl struct {
+	Bank     uint64
+	Latch    uint64
+	FiredNs  uint64
+	ValueNs  uint64
+	WinStart uint64
+	Hits     uint64
+	Src      uint32
+	Cpu      uint32
+	Tgid     uint32
+	Tid      uint32
+	Comm     [16]int8
+}
 
 type rewindkrRwKrHead struct {
 	Head uint64
@@ -130,6 +147,7 @@ type rewindkrProgramSpecs struct {
 type rewindkrMapSpecs struct {
 	Events     *ebpf.MapSpec `ebpf:"events"`
 	Hists      *ebpf.MapSpec `ebpf:"hists"`
+	KrCtl      *ebpf.MapSpec `ebpf:"kr_ctl"`
 	KrHeads    *ebpf.MapSpec `ebpf:"kr_heads"`
 	KrRings    *ebpf.MapSpec `ebpf:"kr_rings"`
 	RqInfos    *ebpf.MapSpec `ebpf:"rq_infos"`
@@ -164,6 +182,7 @@ func (o *rewindkrObjects) Close() error {
 type rewindkrMaps struct {
 	Events     *ebpf.Map `ebpf:"events"`
 	Hists      *ebpf.Map `ebpf:"hists"`
+	KrCtl      *ebpf.Map `ebpf:"kr_ctl"`
 	KrHeads    *ebpf.Map `ebpf:"kr_heads"`
 	KrRings    *ebpf.Map `ebpf:"kr_rings"`
 	RqInfos    *ebpf.Map `ebpf:"rq_infos"`
@@ -181,6 +200,7 @@ func (m *rewindkrMaps) Close() error {
 	return _RewindkrClose(
 		m.Events,
 		m.Hists,
+		m.KrCtl,
 		m.KrHeads,
 		m.KrRings,
 		m.RqInfos,

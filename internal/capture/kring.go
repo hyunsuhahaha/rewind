@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"rewind/internal/event"
@@ -11,6 +12,7 @@ import (
 	"rewind/internal/rolling"
 	"rewind/internal/sampler"
 	"rewind/internal/sysinfo"
+	"rewind/internal/trigger"
 )
 
 // History store (docs/kernel-ring.md):
@@ -47,6 +49,49 @@ type HistoryControls struct {
 	Record string `json:"record"`
 	// KernelMB: kernel ring per bank (two banks are allocated), MiB
 	KernelMB int `json:"kernel_mb"`
+	// Trigger: the in-kernel trigger (kernel store only)
+	Trigger KernelTrigger `json:"kernel_trigger"`
+}
+
+// KernelTrigger freezes the kernel ring from inside the BPF program that
+// measured the Count-th run-queue wait (or block I/O latency) at or over its
+// threshold within WindowMs: the frozen bank ends at the incident onset,
+// even when the agent itself is starved or stopped and runs much later.
+// The agent then takes the freeze over as an incident (trigger signal
+// "kernel"). A zero threshold leaves that source out.
+type KernelTrigger struct {
+	On       bool `json:"on"`
+	SchedUs  int  `json:"sched_us"`
+	BlockUs  int  `json:"block_us"`
+	Count    int  `json:"count"`
+	WindowMs int  `json:"window_ms"`
+}
+
+func (t KernelTrigger) Validate() error {
+	if !t.On {
+		return nil
+	}
+	if t.SchedUs < 0 || t.BlockUs < 0 || t.SchedUs > 10_000_000 || t.BlockUs > 10_000_000 {
+		return errors.New("kernel_trigger thresholds must be 0 .. 10000000 µs")
+	}
+	if t.SchedUs == 0 && t.BlockUs == 0 {
+		return errors.New("kernel_trigger needs sched_us or block_us")
+	}
+	if t.Count < 1 || t.Count > 1_000_000 {
+		return errors.New("kernel_trigger count must be 1 .. 1000000")
+	}
+	if t.WindowMs < 1 || t.WindowMs > 60_000 {
+		return errors.New("kernel_trigger window_ms must be 1 .. 60000")
+	}
+	return nil
+}
+
+func (t KernelTrigger) kbpf() kbpf.KTriggerConfig {
+	if !t.On {
+		return kbpf.KTriggerConfig{}
+	}
+	return kbpf.KTriggerConfig{On: true, SchedNs: uint64(t.SchedUs) * 1000, BlockNs: uint64(t.BlockUs) * 1000,
+		Window: time.Duration(t.WindowMs) * time.Millisecond, Count: uint32(t.Count)}
 }
 
 // HistoryPatch changes some of HistoryControls.
@@ -54,6 +99,8 @@ type HistoryPatch struct {
 	Store    *string `json:"store,omitempty"`
 	Record   *string `json:"record,omitempty"`
 	KernelMB *int    `json:"kernel_mb,omitempty"`
+	// Trigger replaces the in-kernel trigger settings whole
+	Trigger *KernelTrigger `json:"kernel_trigger,omitempty"`
 }
 
 // KRingConfig: agent flags for the kernel ring.
@@ -78,7 +125,8 @@ const (
 )
 
 func defaultHistory() HistoryControls {
-	return HistoryControls{Store: HistoryUser, Record: RecordSampled, KernelMB: defaultKRMB}
+	return HistoryControls{Store: HistoryUser, Record: RecordSampled, KernelMB: defaultKRMB,
+		Trigger: KernelTrigger{SchedUs: 50_000, Count: 20, WindowMs: 100}}
 }
 
 func (h HistoryControls) Validate() error {
@@ -98,7 +146,10 @@ func (h HistoryControls) Validate() error {
 	if h.KernelMB < 1 || h.KernelMB > maxKernelMB {
 		return fmt.Errorf("kernel_mb must be 1 .. %d", maxKernelMB)
 	}
-	return nil
+	if h.Trigger.On && h.Store != HistoryKernel {
+		return errors.New("kernel_trigger needs the kernel history store: it freezes the kernel ring")
+	}
+	return h.Trigger.Validate()
 }
 
 // kernelStore: events go to the kernel ring right now.
@@ -123,9 +174,13 @@ func (r *Recorder) applyHistoryLocked(h HistoryControls) error {
 	switch h.Store {
 	case HistoryUser:
 		if r.k.KRingAvailable() {
+			if err := r.k.KRingSetTrigger(kbpf.KTriggerConfig{}); err != nil {
+				return err
+			}
 			if err := r.k.KRingSetMode(false, false); err != nil {
 				return err
 			}
+			r.k.KRingRelease(true)
 			if err := r.k.KRingFree(); err != nil {
 				return err
 			}
@@ -152,6 +207,9 @@ func (r *Recorder) applyHistoryLocked(h HistoryControls) error {
 		if err := r.k.KRingSetMode(true, h.Record == RecordFull || (h.Record == RecordAuto && r.krAutoFull)); err != nil {
 			return err
 		}
+		if err := r.k.KRingSetTrigger(h.Trigger.kbpf()); err != nil {
+			return err
+		}
 		// nothing is streamed, so there is no transport budget to govern
 		if r.govLevel != 0 {
 			r.govLevel, r.lowTicks = 0, 0
@@ -160,6 +218,7 @@ func (r *Recorder) applyHistoryLocked(h HistoryControls) error {
 			}
 		}
 	}
+	r.ktOn.Store(h.Store == HistoryKernel && h.Trigger.On)
 	if h.Store != r.hist.Store && r.histApplied {
 		r.noteAdaptation(fmt.Sprintf("history store %s → %s: earlier history is not carried over", r.hist.Store, h.Store))
 	}
@@ -272,6 +331,9 @@ func (r *Recorder) krFreeze(now uint64) (*rolling.Snapshot, *KernelRingCapture) 
 	kc.SwapMono = event.MonoNow()
 	st, err := r.k.KRingSwap(krSwapWait, b.Add)
 	kc.Pre = st
+	if st.KernelTrigger != nil {
+		kc.SwapMono = st.KernelTrigger.FiredNs // the kernel switched banks then
+	}
 	if err != nil {
 		kc.Error = err.Error()
 		r.log.Error("kernel ring freeze", "err", err)
@@ -373,4 +435,62 @@ func (r *Recorder) historyStatusLocked(now uint64) *HistoryStatus {
 		}
 	}
 	return h
+}
+
+func (t KernelTrigger) String() string {
+	if !t.On {
+		return "off"
+	}
+	var src []string
+	if t.SchedUs > 0 {
+		src = append(src, fmt.Sprintf("run-queue wait ≥ %d µs", t.SchedUs))
+	}
+	if t.BlockUs > 0 {
+		src = append(src, fmt.Sprintf("block I/O ≥ %d µs", t.BlockUs))
+	}
+	return fmt.Sprintf("%d × %s within %d ms", t.Count, strings.Join(src, " or "), t.WindowMs)
+}
+
+// ktPoll: how often the Run goroutine looks for a freeze made by the
+// in-kernel trigger (one atomic read of the mapped control block).
+const ktPoll = 10 * time.Millisecond
+
+// ktPollOnce turns a freeze made by the in-kernel trigger into an incident.
+// The latch stays with the kernel until then, so a freeze that happens while
+// an incident is still running waits here for Normal.
+func (r *Recorder) ktPollOnce() {
+	if !r.ktOn.Load() {
+		return
+	}
+	info, ok := r.k.KTriggerPending()
+	if !ok {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.state != Normal {
+		return
+	}
+	res := r.handleTriggerLocked(r.kernelTrigger(info))
+	if !res.Accepted {
+		r.k.KRingRelease(true)
+	}
+}
+
+func (r *Recorder) kernelTrigger(info kbpf.KTriggerInfo) trigger.Trigger {
+	kt := r.hist.Trigger
+	typ, thr := "sched_latency", kt.SchedUs
+	if info.Source == "block" {
+		typ, thr = "block_latency", kt.BlockUs
+	}
+	cp := event.Observe()
+	wall := cp.Wall
+	if cp.MonoNs > info.FiredNs {
+		wall = wall.Add(-time.Duration(cp.MonoNs - info.FiredNs))
+	}
+	return trigger.Trigger{ID: trigger.NewID(), TsMonoNs: info.FiredNs, TsWall: wall.UTC().Format("2006-01-02T15:04:05.000Z07:00"),
+		Type: typ, Signal: "kernel", Observed: float64(info.ValueNs) / 1e3, Threshold: float64(thr), AbsThreshold: float64(thr),
+		Unit: "us", Consecutive: kt.Count, PolicyVersion: r.trg.Manual("").PolicyVersion,
+		Note: fmt.Sprintf("in-kernel trigger (%s) froze the kernel ring at the onset; picked up %.3f s later. Last measurement: %s %d µs, pid %d tid %d (%s) on CPU %d",
+			kt, float64(cp.MonoNs-min(cp.MonoNs, info.FiredNs))/1e9, info.Source, info.ValueNs/1000, info.Tgid, info.Tid, info.Comm, info.CPU)}
 }

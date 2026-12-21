@@ -18,6 +18,15 @@ export interface HistoryControls {
   store: "user" | "kernel";
   record: "sampled" | "full" | "auto";
   kernel_mb: number;
+  // absent on agents built before the in-kernel trigger
+  kernel_trigger?: KernelTrigger;
+}
+export interface KernelTrigger {
+  on: boolean;
+  sched_us: number;
+  block_us: number;
+  count: number;
+  window_ms: number;
 }
 // /api/status → status.history_store (internal/capture/kring.go HistoryStatus)
 export interface HistoryStatus extends HistoryControls {
@@ -34,6 +43,9 @@ export interface HistoryStatus extends HistoryControls {
     min_retained_s: number;
     max_retained_s: number;
     wrapped_cpus: number;
+    trigger_on?: boolean;
+    latch?: "free" | "kernel" | "agent";
+    trigger_hits?: number;
   };
   max_kernel_mb: number;
   record_size: number;
@@ -90,6 +102,8 @@ function diffControls(a: Controls, b: Controls): string[] {
   if (a.history && b.history) {
     for (const k of ["store", "record", "kernel_mb"] as const)
       if (a.history[k] !== b.history[k]) out.push(`history ${k}: ${a.history[k]} → ${b.history[k]}`);
+    if (!sameTrigger(a.history.kernel_trigger, b.history.kernel_trigger))
+      out.push(`history kernel_trigger: ${fmtTrigger(a.history.kernel_trigger)} → ${fmtTrigger(b.history.kernel_trigger)}`);
   }
   return out;
 }
@@ -115,6 +129,7 @@ function toPatch(a: Controls, b: Controls): Patch {
     if (a.history.store !== b.history.store) h.store = b.history.store;
     if (a.history.record !== b.history.record) h.record = b.history.record;
     if (a.history.kernel_mb !== b.history.kernel_mb) h.kernel_mb = b.history.kernel_mb;
+    if (!sameTrigger(a.history.kernel_trigger, b.history.kernel_trigger)) h.kernel_trigger = b.history.kernel_trigger;
     if (Object.keys(h).length) p.history = h as HistoryControls;
   }
   return p;
@@ -344,6 +359,60 @@ function slotsFor(mb: number, ncpu: number, rec: number) {
 }
 const fmtS = (s: number) => (!isFinite(s) ? "∞" : s >= 3600 ? `${(s / 3600).toFixed(1)} h` : s >= 120 ? `${(s / 60).toFixed(1)} min` : `${s.toFixed(s < 10 ? 1 : 0)} s`);
 
+function sameTrigger(a?: KernelTrigger, b?: KernelTrigger) {
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+}
+
+function fmtTrigger(t?: KernelTrigger) {
+  if (!t || !t.on) return "off";
+  const src = [t.sched_us > 0 ? `run-queue wait ≥ ${t.sched_us} µs` : "", t.block_us > 0 ? `block I/O ≥ ${t.block_us} µs` : ""].filter(Boolean).join(" or ");
+  return `${t.count} × ${src} within ${t.window_ms} ms`;
+}
+
+function TriggerRow({ t, kernel, locked, live, onChange }: { t: KernelTrigger; kernel: boolean; locked: boolean; live: HistoryStatus | null; onChange: (t: KernelTrigger) => void }) {
+  const num = (k: keyof Omit<KernelTrigger, "on">, label: string, unit: string, min: number) => (
+    <label className="small mono">
+      {label}{" "}
+      <input
+        type="number"
+        min={min}
+        disabled={locked || !kernel}
+        value={t[k]}
+        onChange={(e) => onChange({ ...t, [k]: Math.max(min, Math.round(Number(e.target.value) || 0)) })}
+        style={{ width: "7em" }}
+        aria-label={`kernel trigger ${label}`}
+      />{" "}
+      {unit}
+    </label>
+  );
+  const latch = live?.store === "kernel" ? live.kernel.latch : undefined;
+  return (
+    <div className={`ctl-row ${kernel ? "" : "dim"}`}>
+      <div className="seg" role="radiogroup" aria-label="in-kernel trigger">
+        {([false, true] as const).map((v) => (
+          <button key={String(v)} role="radio" aria-checked={t.on === v} disabled={locked || (v && !kernel)} className={t.on === v ? "on keyframe" : ""} onClick={() => onChange({ ...t, on: v })}>
+            {v ? "on" : "off"}
+          </button>
+        ))}
+      </div>
+      <div>
+        <div className="mono">in-kernel trigger</div>
+        <div className="small muted">
+          the BPF program freezes the kernel ring itself at the onset (the agent may be starved or stopped then) and the agent takes the freeze over as an incident
+        </div>
+        <div className="ctl-inline">
+          {num("count", "count", "×", 1)} {num("sched_us", "run-queue wait ≥", "µs (0 = off)", 0)} {num("block_us", "or block I/O ≥", "µs (0 = off)", 0)} {num("window_ms", "within", "ms", 1)}
+        </div>
+        {latch && live?.kernel.trigger_on && (
+          <div className="small muted mono">
+            now: {latch === "free" ? `armed · ${live.kernel.trigger_hits ?? 0} hits in the current window` : latch === "kernel" ? "fired: freeze waiting for the agent" : "holding a freeze (incident in progress)"}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function HistorySection({
   draft,
   current,
@@ -380,7 +449,19 @@ function HistorySection({
     <section className="hist">
       <h4>Pre-incident history</h4>
       <div className="ctl-row">
-        {seg(draft.store, ["user", "kernel"] as const, (v) => onChange({ ...draft, store: v, record: v === "user" ? "sampled" : draft.record }), "history store", (v) => v === "kernel" && !avail)}
+        {seg(
+          draft.store,
+          ["user", "kernel"] as const,
+          (v) =>
+            onChange({
+              ...draft,
+              store: v,
+              record: v === "user" ? "sampled" : draft.record,
+              kernel_trigger: v === "user" && draft.kernel_trigger ? { ...draft.kernel_trigger, on: false } : draft.kernel_trigger,
+            }),
+          "history store",
+          (v) => v === "kernel" && !avail,
+        )}
         <div>
           <div className="mono">store</div>
           <div className="small muted">
@@ -413,6 +494,9 @@ function HistorySection({
           </div>
         </div>
       </div>
+      {draft.kernel_trigger && (
+        <TriggerRow t={draft.kernel_trigger} kernel={kernel} locked={locked} live={live} onChange={(t) => onChange({ ...draft, kernel_trigger: t })} />
+      )}
       {live && (
         <table className="tbl hist-est">
           <thead>

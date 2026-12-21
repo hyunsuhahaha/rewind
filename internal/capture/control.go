@@ -223,6 +223,9 @@ func (c Controls) apply(p ControlPatch) (Controls, []string, []string, error) {
 		if h.KernelMB != nil {
 			n.History.KernelMB = *h.KernelMB
 		}
+		if h.Trigger != nil {
+			n.History.Trigger = *h.Trigger
+		}
 		if err := n.History.Validate(); err != nil {
 			return c, nil, nil, err
 		}
@@ -234,6 +237,9 @@ func (c Controls) apply(p ControlPatch) (Controls, []string, []string, error) {
 		}
 		if o.KernelMB != n.History.KernelMB {
 			diff = append(diff, fmt.Sprintf("history kernel_mb: %d → %d", o.KernelMB, n.History.KernelMB))
+		}
+		if o.Trigger != n.History.Trigger {
+			diff = append(diff, fmt.Sprintf("history kernel_trigger: %s → %s", o.Trigger, n.History.Trigger))
 		}
 	}
 	sort.Strings(diff)
@@ -266,6 +272,9 @@ func (c Controls) warnings() []string {
 		w = append(w, "full recording keeps every measured event: history length now depends on the event rate (watch the measured retention); changing the store or size discards the current history")
 	} else if c.History.Store == HistoryKernel {
 		w = append(w, "kernel history: changing the store or size discards the current history")
+	}
+	if t := c.History.Trigger; t.On {
+		w = append(w, fmt.Sprintf("in-kernel trigger on (%s): it freezes the kernel ring by itself; choose thresholds above the node's normal peaks or it fires on ordinary load", t))
 	}
 	if c.FocusTgid != 0 || c.FocusCgroup != 0 {
 		w = append(w, "focus is set: sched/block events outside the focused process/cgroup are filtered in the kernel; an incident caused elsewhere keeps only counters and state keyframes")

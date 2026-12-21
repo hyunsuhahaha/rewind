@@ -497,3 +497,10 @@ main.main-stage { padding: 0; max-width: none; margin: 0; }
 .hist .ctl-row select { min-width: 140px; }
 .hist-est { margin: 8px 0 6px; max-width: 560px; }
 .hist-est tr.sel td { font-weight: 600; color: var(--text); }
+
+.ctl-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4em 1em;
+  margin-top: 0.3em;
+}

@@ -132,3 +132,123 @@ func TestKernelRingSampledAndFull(t *testing.T) {
 		t.Fatalf("ring memory still accounted after free: %d", mm["kr_ring"])
 	}
 }
+
+// The in-kernel trigger switches banks by itself; the agent's next swap
+// hands out the bank the kernel froze, and nothing fires again until the
+// latch is released.
+func TestKernelTriggerFreezes(t *testing.T) {
+	k := loadForTest(t)
+	if !k.KRingAvailable() {
+		t.Fatalf("kernel ring not available: %s", k.KRingNote())
+	}
+	if err := k.SetConfig(baseConfig()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.KRingConfigure(8 << 20); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.KRingSetMode(true, true); err != nil {
+		t.Fatal(err)
+	}
+	busy(200 * time.Millisecond)
+	if _, ok := k.KTriggerPending(); ok {
+		t.Fatal("fired before it was armed")
+	}
+	bank0 := k.KRingStatus(monoNow()).Bank
+	// any run-queue wait >= 1 µs, 3 within 1 s: fires at once under load
+	if err := k.KRingSetTrigger(KTriggerConfig{On: true, SchedNs: 1000, Count: 3, Window: time.Second}); err != nil {
+		t.Fatal(err)
+	}
+	t0 := monoNow()
+	var info KTriggerInfo
+	for i := 0; i < 100; i++ {
+		busy(20 * time.Millisecond)
+		var ok bool
+		if info, ok = k.KTriggerPending(); ok {
+			break
+		}
+	}
+	if info.FiredNs == 0 {
+		t.Fatalf("in-kernel trigger did not fire: %+v", k.KRingStatus(monoNow()))
+	}
+	st := k.KRingStatus(monoNow())
+	t.Logf("fired %+v after %.3f s; status %+v", info, float64(info.FiredNs-t0)/1e9, st)
+	if info.Source != "sched" || info.ValueNs < 1000 || info.FiredNs < t0 {
+		t.Fatalf("trigger info %+v", info)
+	}
+	if st.Bank == bank0 || st.Latch != "kernel" {
+		t.Fatalf("kernel did not switch banks: bank %d → %d latch %s", bank0, st.Bank, st.Latch)
+	}
+	busy(100 * time.Millisecond) // the post bank fills meanwhile; the frozen one must not change
+	var newest uint64
+	sw, err := k.KRingSwap(50*time.Millisecond, func(rec []byte) {
+		newest = max(newest, binary.LittleEndian.Uint64(rec[0:8]))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sw.KernelTrigger == nil || sw.KernelTrigger.FiredNs != info.FiredNs || sw.Bank != bank0 {
+		t.Fatalf("swap did not hand out the kernel's freeze: %+v", sw)
+	}
+	if sw.Records == 0 || newest > info.FiredNs+uint64(5*time.Millisecond) {
+		t.Fatalf("frozen bank: %d records, newest %d vs fired %d", sw.Records, newest, info.FiredNs)
+	}
+	if st := k.KRingStatus(monoNow()); st.Bank != 1-bank0 || st.Latch != "kernel" {
+		t.Fatalf("after take-over: %+v", st)
+	}
+	// held: no second fire; post swap is the agent's own
+	busy(100 * time.Millisecond)
+	if _, ok := k.KTriggerPending(); ok {
+		t.Fatal("pending again while the agent holds the freeze")
+	}
+	post, err := k.KRingSwap(50*time.Millisecond, func([]byte) {})
+	if err != nil || post.KernelTrigger != nil || post.Bank != 1-bank0 || post.Records == 0 {
+		t.Fatalf("post swap %+v %v", post, err)
+	}
+	k.KRingRelease(false)
+	if st := k.KRingStatus(monoNow()); st.Latch != "free" {
+		t.Fatalf("release: %+v", st)
+	}
+	// re-armed: fires again
+	for i := 0; i < 100; i++ {
+		busy(20 * time.Millisecond)
+		if _, ok := k.KTriggerPending(); ok {
+			k.KRingRelease(true)
+			return
+		}
+	}
+	t.Fatal("did not fire again after release")
+}
+
+// A manual (agent) freeze takes the latch: the kernel cannot fire on top of it.
+func TestKernelTriggerAgentHoldsLatch(t *testing.T) {
+	k := loadForTest(t)
+	if err := k.SetConfig(baseConfig()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.KRingConfigure(4 << 20); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.KRingSetMode(true, false); err != nil {
+		t.Fatal(err)
+	}
+	busy(100 * time.Millisecond)
+	if _, err := k.KRingSwap(50*time.Millisecond, func([]byte) {}); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.KRingSetTrigger(KTriggerConfig{On: true, SchedNs: 1000, Count: 1, Window: time.Second}); err != nil {
+		t.Fatal(err)
+	}
+	busy(300 * time.Millisecond)
+	if st := k.KRingStatus(monoNow()); st.Latch != "agent" {
+		t.Fatalf("latch %s while the agent holds a freeze", st.Latch)
+	}
+	if _, ok := k.KTriggerPending(); ok {
+		t.Fatal("kernel fired over the agent's freeze")
+	}
+	k.KRingRelease(false)
+	busy(100 * time.Millisecond)
+	if _, ok := k.KTriggerPending(); !ok {
+		t.Fatal("did not fire after the agent released")
+	}
+}
